@@ -1,14 +1,14 @@
-# bolt.diy
+# Sandeep App Builder
 
 [![bolt.diy: AI-Powered Full-Stack Web Development in the Browser](./public/social_preview_index(1).jpg)](https://bolt.diy)
 
-Welcome to **bolt.diy**, the open-source AI developer workspace that lets you select your preferred LLM for every prompt. Build full-stack web applications in the browser with support for 22+ model providers (OpenAI, Anthropic, Gemini, Groq, xAI, DeepSeek, Ollama, LM Studio, and more), or extend it with any provider supported by the Vercel AI SDK. OpenRouter, Anthropic, OpenAI, and Google are enabled by default; enable and configure other providers in Settings.
+Welcome to **Sandeep App Builder**, an AI developer workspace that lets you select your preferred LLM for every prompt. Build full-stack web applications in the browser with support for 22+ model providers (OpenAI, Anthropic, Gemini, Groq, xAI, DeepSeek, Ollama, LM Studio, and more), or extend it with any provider supported by the Vercel AI SDK. OpenRouter, Anthropic, OpenAI, and Google are enabled by default; enable and configure other providers in Settings.
 
 [Documentation](https://stackblitz-labs.github.io/bolt.diy/) | [FAQ & Troubleshooting](FAQ.md)
 
 ---
 
-bolt.diy was originally started by [Cole Medin](https://www.youtube.com/@ColeMedin) but has quickly grown into a massive community effort to build the BEST open source AI coding assistant!
+This project is based on the open-source [bolt.diy](https://github.com/stackblitz-labs/bolt.diy) project and retains its MIT-licensed community foundations. Original project credits: [Cole Medin](https://www.youtube.com/@ColeMedin) but has quickly grown into a massive community effort to build the BEST open source AI coding assistant!
 
 ---
 
@@ -35,8 +35,8 @@ bolt.diy was originally started by [Cole Medin](https://www.youtube.com/@ColeMed
 ### 1. Clone & Install
 
 ```bash
-git clone https://github.com/stackblitz-labs/bolt.diy.git
-cd bolt.diy
+git clone https://github.com/chsandeep829-bot/sandeep-app.git
+cd sandeep-app
 pnpm install
 ```
 
@@ -90,6 +90,16 @@ bolt.diy is also available as a cross-platform desktop application:
   `pnpm electron:build:unpack` creates an unpacked build for testing. `pnpm electron:build:dist` requests all three platforms and may require platform-specific build tools or signing configuration. The `electron:dev` script checks for the development server with `lsof`, so it needs that command available and does not work in a standard Windows shell without it.
 
 ---
+
+## Sandeep AI Gateway
+
+The default AI provider is Sandeep AI Gateway. Configure these server-side Cloudflare Worker variables (never commit real secrets):
+
+- `SANDEEP_AI_GATEWAY_API_URL` (optional; defaults to `https://sandeep-ai-gateway.fancy-sunset-3893.workers.dev/v1`)
+- `SANDEEP_AI_GATEWAY_API_KEY` (required secret; use the gateway key)
+- `OPENAI_LIKE_API_MODELS=auto` (optional model alias; defaults to the `auto` gateway model)
+
+The app sends OpenAI-compatible chat requests through the gateway. The model alias `auto` lets the gateway choose the upstream provider/model. The model list is configured locally to avoid an extra `/models` request on each provider refresh.
 
 ## Configuring API Keys and Providers
 
