@@ -580,11 +580,18 @@ class MainActivity : Activity() {
             return
         }
 
-        val (title, eyebrow, headline, description, action, background, accentColor) = when (template) {
+        val templateData = when (template) {
             0 -> listOf("My Portfolio", "HELLO, I'M A CREATOR", "Ideas made real.", "A simple place to introduce yourself, show selected work and help people get in touch.", "Explore my work", "#101827", "#8B70FF")
             1 -> listOf("Your Business", "WELCOME", "A better way to get things done.", "Tell visitors what your business offers, who you help and how they can contact you.", "Contact us", "#10251F", "#31B88A")
             else -> listOf("Product Launch", "INTRODUCING", "Meet your next favourite tool.", "Explain the problem your product solves, highlight its benefits and invite visitors to learn more.", "Get started", "#21172D", "#D58CFF")
         }
+        val title = templateData[0]
+        val eyebrow = templateData[1]
+        val headline = templateData[2]
+        val description = templateData[3]
+        val action = templateData[4]
+        val background = templateData[5]
+        val accentColor = templateData[6]
 
         val html = """<!doctype html>
 <html lang="en">
