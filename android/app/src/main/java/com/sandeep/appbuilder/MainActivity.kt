@@ -10,6 +10,7 @@ import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.content.Context
 import android.widget.*
+import java.io.File
 
 class MainActivity : Activity() {
     private val bg = Color.rgb(12, 13, 18)
@@ -19,6 +20,8 @@ class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private lateinit var nav: LinearLayout
     private val projects = mutableListOf<String>()
+    private var activeProject: String? = null
+    private var activeFile: File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -208,6 +211,8 @@ class MainActivity : Activity() {
                 addSpace(8)
                 c.addView(text("Local draft • Not synced", 12f, muted))
                 addSpace(8)
+                c.addView(button("Open workspace") { showWorkspace(project) })
+                addSpace(8)
                 c.addView(button("Remove project") {
                     projects.removeAt(index)
                     getPreferences(Context.MODE_PRIVATE).edit().putStringSet("projects", projects.toSet()).apply()
@@ -219,6 +224,85 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun projectDirectory(project: String): File {
+        val safeName = project.replace(Regex("[^A-Za-z0-9._-]"), "_").take(60).ifBlank { "project" }
+        return File(File(filesDir, "projects"), safeName).apply { mkdirs() }
+    }
+
+    private fun showWorkspace(project: String) {
+        activeProject = project
+        activeFile = null
+        setPage(project, "Files stored privately on this device.")
+        val folder = projectDirectory(project)
+        val filename = EditText(this).apply {
+            hint = "New file name, e.g. index.html"
+            setHintTextColor(muted)
+            setTextColor(Color.WHITE)
+            setSingleLine(true)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(panel)
+        }
+        content.addView(filename)
+        addSpace(8)
+        content.addView(button("Create file") {
+            val name = filename.text.toString().trim()
+            if (name.isBlank() || name.contains("/") || name == "." || name == "..") {
+                filename.error = "Enter a valid file name"
+            } else {
+                val target = File(folder, name)
+                if (target.exists()) filename.error = "That file already exists"
+                else { target.writeText(""); showWorkspace(project) }
+            }
+        })
+        addSpace(16)
+        content.addView(text("PROJECT FILES", 12f, muted, true))
+        addSpace(8)
+        val files = folder.listFiles()?.filter { it.isFile }?.sortedBy { it.name } ?: emptyList()
+        if (files.isEmpty()) {
+            content.addView(text("No files yet. Create your first file above.", 14f, muted))
+        } else {
+            files.forEach { file ->
+                val item = card()
+                item.addView(text(file.name, 16f, Color.WHITE, true))
+                addSpace(5)
+                item.addView(text("\${file.length()} bytes", 12f, muted))
+                addSpace(8)
+                item.addView(button("Open and edit") { openFile(project, file) })
+                content.addView(item)
+                addSpace(8)
+            }
+        }
+        addSpace(12)
+        content.addView(button("Back to projects") { showProjects() })
+    }
+
+    private fun openFile(project: String, file: File) {
+        activeFile = file
+        setPage(file.name, "Editing \${project}/\${file.name}")
+        val editor = EditText(this).apply {
+            setText(file.readText())
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
+            textSize = 14f
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.TOP or Gravity.START
+            minLines = 14
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = rounded(panel)
+        }
+        content.addView(editor, LinearLayout.LayoutParams(-1, dp(360)))
+        addSpace(10)
+        content.addView(button("Save file") {
+            try {
+                file.writeText(editor.text.toString())
+                Toast.makeText(this, "Saved \${file.name}", Toast.LENGTH_SHORT).show()
+            } catch (error: Exception) {
+                Toast.makeText(this, "Could not save file: \${error.message}", Toast.LENGTH_LONG).show()
+            }
+        })
+        addSpace(8)
+        content.addView(button("Back to file list") { showWorkspace(project) })
+    }
     private fun showSettings() {
         setPage("Settings", "App information and service status.")
         val c = card()
