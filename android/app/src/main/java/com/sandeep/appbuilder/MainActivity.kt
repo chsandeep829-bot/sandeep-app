@@ -862,6 +862,8 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
         if (readGitHubToken() != null) {
             c.addView(button("View my GitHub repositories") { loadGitHubRepositories() })
             addSpace(8)
+            c.addView(button("Create a GitHub repository") { showCreateRepositoryDialog() })
+            addSpace(8)
             c.addView(button("Disconnect GitHub") {
                 getPreferences(Context.MODE_PRIVATE).edit().remove("github_token_enc").apply()
                 showSettings()
@@ -957,6 +959,80 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun showCreateRepositoryDialog() {
+        if (readGitHubToken() == null) {
+            Toast.makeText(this, "Connect GitHub first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val name = EditText(this).apply {
+            hint = "Repository name"
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(panel)
+        }
+        val description = EditText(this).apply {
+            hint = "Description (optional)"
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(panel)
+        }
+        val privateRepo = CheckBox(this).apply {
+            text = "Private repository"
+            setTextColor(Color.WHITE)
+            isChecked = true
+        }
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(name)
+            addView(description, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            addView(privateRepo)
+            addView(text("GitHub may require repository creation permission on your token.", 12f, muted))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Create GitHub repository")
+            .setView(wrapper)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Create", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val repoName = name.text.toString().trim()
+                        if (!repoName.matches(Regex("[A-Za-z0-9._-]{1,100}"))) {
+                            name.error = "Use letters, numbers, dots, hyphens or underscores"
+                            return@setOnClickListener
+                        }
+                        val token = readGitHubToken() ?: return@setOnClickListener
+                        val payload = org.json.JSONObject()
+                            .put("name", repoName)
+                            .put("description", description.text.toString().trim())
+                            .put("private", privateRepo.isChecked)
+                            .put("auto_init", true)
+                        dialog.dismiss()
+                        val progress = ProgressBar(this)
+                        content.addView(progress)
+                        Thread {
+                            val result = githubRequest(token, "POST", "/user/repos", payload.toString())
+                            runOnUiThread {
+                                progress.visibility = View.GONE
+                                if (result.first in 200..299) {
+                                    val url = try { org.json.JSONObject(result.second).optString("html_url") } catch (_: Exception) { "" }
+                                    Toast.makeText(this, "Repository created: ${url.ifBlank { repoName }}", Toast.LENGTH_LONG).show()
+                                    loadGitHubRepositories()
+                                } else {
+                                    val detail = try { org.json.JSONObject(result.second).optString("message") } catch (_: Exception) { "" }
+                                    Toast.makeText(this, "Repository creation failed (HTTP ${result.first}): ${detail.ifBlank { "check token permissions" }}", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }.start()
+                    }
+                }
+                dialog.show()
+            }
     }
 
     private fun showGitHubConnectDialog() {
