@@ -536,6 +536,10 @@ class MainActivity : Activity() {
             content.addView(button("Push project to GitHub") { pushProjectToGitHub(project) })
             addSpace(8)
         }
+        if (readCloudflareToken() != null) {
+            content.addView(button("Deploy static site to Cloudflare Pages") { showCloudflareDeployDialog(project) })
+            addSpace(8)
+        }
         addSpace(16)
         content.addView(text("PROJECT FILES", 12f, muted, true))
         addSpace(8)
@@ -858,7 +862,19 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
             })
             addSpace(8)
         }
-        c.addView(text("Project runtime: Not connected", 14f, muted))
+        c.addView(text("Cloudflare Pages: " + if (readCloudflareToken() == null) "Not connected" else "Connected securely", 14f, if (readCloudflareToken() == null) muted else Color.rgb(110, 210, 150), true))
+        addSpace(8)
+        c.addView(button(if (readCloudflareToken() == null) "Connect Cloudflare Pages" else "Update Cloudflare credentials") { showCloudflareConnectDialog() })
+        addSpace(8)
+        if (readCloudflareToken() != null) {
+            c.addView(button("Disconnect Cloudflare") {
+                getPreferences(Context.MODE_PRIVATE).edit().remove("cloudflare_token_enc").remove("cloudflare_account_id").apply()
+                showSettings()
+                Toast.makeText(this, "Cloudflare credentials removed from this device.", Toast.LENGTH_SHORT).show()
+            })
+            addSpace(8)
+        }
+        c.addView(text("Project runtime: Not connected. Cloudflare Pages deployment publishes static website files; it does not run Node.js build commands.", 13f, muted))
         addSpace(8)
         c.addView(text(if (readGitHubToken() == null) "GitHub: Not connected" else "GitHub: Token saved securely on this device", 14f, muted))
         addSpace(14)
@@ -878,6 +894,300 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
             })
         }
         content.addView(c)
+    }
+
+    private fun showCloudflareConnectDialog() {
+        val account = EditText(this).apply {
+            hint = "Cloudflare Account ID"
+            setText(getPreferences(Context.MODE_PRIVATE).getString("cloudflare_account_id", ""))
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(panel)
+        }
+        val token = EditText(this).apply {
+            hint = "Cloudflare API token (Pages: Edit)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(panel)
+        }
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(account)
+            addView(token, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            addView(text("Create a Cloudflare API token with Account → Cloudflare Pages → Edit. Credentials are encrypted locally. Never share the token in chat.", 12f, muted))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Connect Cloudflare Pages")
+            .setView(wrapper)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Verify and save", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val accountId = account.text.toString().trim()
+                        val apiToken = token.text.toString().trim()
+                        if (!accountId.matches(Regex("[A-Fa-f0-9]{32}"))) {
+                            account.error = "Enter the 32-character Account ID"
+                            return@setOnClickListener
+                        }
+                        if (apiToken.length < 20) {
+                            token.error = "Enter a valid API token"
+                            return@setOnClickListener
+                        }
+                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                        Thread {
+                            val result = cloudflareRequest(apiToken, "GET", "/accounts/$accountId/pages/projects?page=1&per_page=1")
+                            runOnUiThread {
+                                if (result.first in 200..299) {
+                                    try {
+                                        saveCloudflareToken(apiToken)
+                                        getPreferences(Context.MODE_PRIVATE).edit().putString("cloudflare_account_id", accountId).apply()
+                                        dialog.dismiss()
+                                        showSettings()
+                                        Toast.makeText(this, "Cloudflare account connected.", Toast.LENGTH_LONG).show()
+                                    } catch (error: Exception) {
+                                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                                        Toast.makeText(this, "Secure save failed: ${error.message}", Toast.LENGTH_LONG).show()
+                                    }
+                                } else {
+                                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                                    Toast.makeText(this, "Cloudflare verification failed (HTTP ${result.first}). Check Account ID and Pages Edit permission.", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }.start()
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun saveCloudflareToken(value: String) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateEncryptionKey())
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        val packed = ByteBuffer.allocate(4 + cipher.iv.size + encrypted.size)
+            .putInt(cipher.iv.size).put(cipher.iv).put(encrypted).array()
+        getPreferences(Context.MODE_PRIVATE).edit()
+            .putString("cloudflare_token_enc", Base64.encodeToString(packed, Base64.NO_WRAP))
+            .apply()
+    }
+
+    private fun readCloudflareToken(): String? {
+        return try {
+            val value = getPreferences(Context.MODE_PRIVATE).getString("cloudflare_token_enc", null) ?: return null
+            val packed = ByteBuffer.wrap(Base64.decode(value, Base64.NO_WRAP))
+            val ivSize = packed.int
+            require(ivSize in 12..16)
+            val iv = ByteArray(ivSize).also { packed.get(it) }
+            val encrypted = ByteArray(packed.remaining()).also { packed.get(it) }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateEncryptionKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(encrypted), Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun cloudflareRequest(
+        token: String,
+        method: String,
+        path: String,
+        body: ByteArray? = null,
+        contentType: String = "application/json; charset=utf-8"
+    ): Pair<Int, String> {
+        val connection = URL("https://api.cloudflare.com/client/v4$path").openConnection() as HttpURLConnection
+        return try {
+            connection.requestMethod = method
+            connection.connectTimeout = 20000
+            connection.readTimeout = 90000
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", contentType)
+                connection.outputStream.use { it.write(body) }
+            }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            code to (stream?.bufferedReader()?.use { it.readText() }.orEmpty())
+        } catch (error: Exception) {
+            -1 to (error.message ?: "Network error")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun showCloudflareDeployDialog(project: String) {
+        val slug = EditText(this).apply {
+            val suggestion = project.lowercase().replace(Regex("[^a-z0-9-]+"), "-").trim('-').take(55).ifBlank { "my-site" }
+            setText(suggestion)
+            hint = "Cloudflare Pages project name"
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(panel)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Deploy $project")
+            .setMessage("This publishes the project's static website files to Cloudflare Pages. Use a lowercase project name with letters, numbers and hyphens.")
+            .setView(slug)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Deploy", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val name = slug.text.toString().trim()
+                        if (!name.matches(Regex("[a-z0-9][a-z0-9-]{0,62}"))) {
+                            slug.error = "Use lowercase letters, numbers and hyphens"
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        deployStaticProject(project, name)
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun deployStaticProject(project: String, slug: String) {
+        val token = readCloudflareToken() ?: return
+        val accountId = getPreferences(Context.MODE_PRIVATE).getString("cloudflare_account_id", null) ?: return
+        val root = projectDirectory(project)
+        val files = root.walkTopDown().filter { file ->
+            file.isFile && !file.relativeTo(root).invariantSeparatorsPath.split("/").any { it.startsWith(".") }
+        }.toList()
+        if (files.isEmpty() || files.none { it.name.equals("index.html", true) }) {
+            Toast.makeText(this, "A static site needs an index.html file.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (files.size > 100 || files.any { it.length() > 2L * 1024L * 1024L } || files.sumOf { it.length() } > 10L * 1024L * 1024L) {
+            Toast.makeText(this, "Deployment limit: 100 files, 2 MB per file and 10 MB total.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val progress = ProgressBar(this)
+        val status = text("Preparing Cloudflare Pages deployment…", 13f, muted)
+        content.addView(status)
+        content.addView(progress)
+        Thread {
+            var success = false
+            var resultMessage = "Deployment failed."
+            try {
+                val basePath = "/accounts/$accountId/pages/projects/$slug"
+                val existing = cloudflareRequest(token, "GET", basePath)
+                if (existing.first == 404) {
+                    val create = org.json.JSONObject().put("name", slug).put("production_branch", "main")
+                    val created = cloudflareRequest(token, "POST", "/accounts/$accountId/pages/projects", create.toString().toByteArray())
+                    require(created.first in 200..299) { cloudflareError(created.second, created.first) }
+                } else {
+                    require(existing.first in 200..299) { cloudflareError(existing.second, existing.first) }
+                }
+
+                val tokenResponse = cloudflareRequest(token, "GET", "$basePath/upload-token")
+                require(tokenResponse.first in 200..299) { cloudflareError(tokenResponse.second, tokenResponse.first) }
+                val uploadJwt = org.json.JSONObject(tokenResponse.second).getJSONObject("result").getString("jwt")
+
+                data class DeployFile(val path: String, val bytes: ByteArray, val hash: String, val mime: String)
+                val deployFiles = files.map { file ->
+                    val relative = file.relativeTo(root).invariantSeparatorsPath
+                    val bytes = file.readBytes()
+                    val hash = java.security.MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }
+                    val mime = when (file.extension.lowercase()) {
+                        "html" -> "text/html"
+                        "css" -> "text/css"
+                        "js" -> "application/javascript"
+                        "json" -> "application/json"
+                        "svg" -> "image/svg+xml"
+                        "png" -> "image/png"
+                        "jpg", "jpeg" -> "image/jpeg"
+                        "webp" -> "image/webp"
+                        "gif" -> "image/gif"
+                        "ico" -> "image/x-icon"
+                        "txt" -> "text/plain"
+                        else -> "application/octet-stream"
+                    }
+                    DeployFile(relative, bytes, hash, mime)
+                }
+                val manifest = org.json.JSONObject()
+                deployFiles.forEach { manifest.put(it.path, it.hash) }
+                val hashes = org.json.JSONArray()
+                deployFiles.forEach { hashes.put(it.hash) }
+
+                val missingResponse = cloudflareRequest(
+                    uploadJwt, "POST", "/pages/assets/check-missing",
+                    org.json.JSONObject().put("hashes", hashes).toString().toByteArray()
+                )
+                require(missingResponse.first in 200..299) { cloudflareError(missingResponse.second, missingResponse.first) }
+                val missing = org.json.JSONObject(missingResponse.second).optJSONArray("result") ?: org.json.JSONArray()
+                val missingSet = (0 until missing.length()).map { missing.getString(it) }.toSet()
+
+                val batch = org.json.JSONArray()
+                deployFiles.filter { it.hash in missingSet }.forEach { item ->
+                    batch.put(org.json.JSONObject()
+                        .put("base64", true)
+                        .put("key", item.hash)
+                        .put("metadata", org.json.JSONObject().put("contentType", item.mime))
+                        .put("value", Base64.encodeToString(item.bytes, Base64.NO_WRAP)))
+                }
+                if (batch.length() > 0) {
+                    val uploaded = cloudflareRequest(uploadJwt, "POST", "/pages/assets/upload", batch.toString().toByteArray())
+                    require(uploaded.first in 200..299) { cloudflareError(uploaded.second, uploaded.first) }
+                }
+
+                val upserted = cloudflareRequest(
+                    uploadJwt, "POST", "/pages/assets/upsert-hashes",
+                    org.json.JSONObject().put("hashes", hashes).toString().toByteArray()
+                )
+                require(upserted.first in 200..299) { cloudflareError(upserted.second, upserted.first) }
+
+                val boundary = "----SandeepPages" + System.currentTimeMillis().toString()
+                val multipart = java.io.ByteArrayOutputStream()
+                val writer = multipart.writer(Charsets.UTF_8)
+                writer.append("--$boundary\r\n")
+                writer.append("Content-Disposition: form-data; name=\"manifest\"\r\n\r\n")
+                writer.append(manifest.toString()).append("\r\n")
+                writer.append("--$boundary\r\n")
+                writer.append("Content-Disposition: form-data; name=\"branch\"\r\n\r\nmain\r\n")
+                writer.append("--$boundary--\r\n")
+                writer.flush()
+                val deployed = cloudflareRequest(
+                    token, "POST", "$basePath/deployments", multipart.toByteArray(),
+                    "multipart/form-data; boundary=$boundary"
+                )
+                require(deployed.first in 200..299) { cloudflareError(deployed.second, deployed.first) }
+                val result = org.json.JSONObject(deployed.second).optJSONObject("result")
+                val url = result?.optString("url")?.takeIf { it.isNotBlank() }
+                    ?: result?.optString("alias")?.takeIf { it.isNotBlank() }
+                resultMessage = "Cloudflare Pages deployment created" + if (url != null) ": https://$url" else "."
+                success = true
+            } catch (error: Exception) {
+                resultMessage = error.message ?: "Deployment failed."
+            }
+            runOnUiThread {
+                progress.visibility = View.GONE
+                status.text = resultMessage
+                Toast.makeText(this, resultMessage, Toast.LENGTH_LONG).show()
+                if (success) {
+                    status.setOnClickListener {
+                        val url = resultMessage.substringAfter(": ", "").trim()
+                        if (url.startsWith("https://")) startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun cloudflareError(body: String, statusCode: Int): String {
+        return try {
+            val errors = org.json.JSONObject(body).optJSONArray("errors")
+            val first = errors?.optJSONObject(0)?.optString("message")
+            "Cloudflare API error (HTTP $statusCode): ${first?.takeIf { it.isNotBlank() } ?: "request rejected"}"
+        } catch (_: Exception) {
+            "Cloudflare API error (HTTP $statusCode)."
+        }
     }
 
     private fun showGatewayKeyDialog() {
