@@ -1,6 +1,7 @@
 package com.sandeep.appbuilder
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
 import android.graphics.Color
 import android.graphics.Typeface
@@ -194,6 +195,8 @@ class MainActivity : Activity() {
             val value = name.text.toString().trim()
             if (value.isEmpty()) {
                 name.error = "Enter a project name"
+            } else if (projects.any { it.equals(value, ignoreCase = true) }) {
+                name.error = "A project with this name already exists"
             } else {
                 projects.add(value)
                 getPreferences(Context.MODE_PRIVATE).edit().putStringSet("projects", projects.toSet()).apply()
@@ -214,9 +217,17 @@ class MainActivity : Activity() {
                 c.addView(button("Open workspace") { showWorkspace(project) })
                 addSpace(8)
                 c.addView(button("Remove project") {
-                    projects.removeAt(index)
-                    getPreferences(Context.MODE_PRIVATE).edit().putStringSet("projects", projects.toSet()).apply()
-                    showProjects()
+                    AlertDialog.Builder(this)
+                        .setTitle("Remove $project?")
+                        .setMessage("This permanently deletes this project's local files from this device.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Remove") { _, _ ->
+                            projectDirectory(project).deleteRecursively()
+                            projects.remove(project)
+                            getPreferences(Context.MODE_PRIVATE).edit().putStringSet("projects", projects.toSet()).apply()
+                            showProjects()
+                        }
+                        .show()
                 })
                 content.addView(c)
                 addSpace(10)
@@ -299,6 +310,22 @@ class MainActivity : Activity() {
             } catch (error: Exception) {
                 Toast.makeText(this, "Could not save file: ${error.message}", Toast.LENGTH_LONG).show()
             }
+        })
+        addSpace(8)
+        content.addView(button("Delete file") {
+            AlertDialog.Builder(this)
+                .setTitle("Delete ${file.name}?")
+                .setMessage("This file will be permanently removed from this device.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Delete") { _, _ ->
+                    if (file.delete()) {
+                        Toast.makeText(this, "File deleted", Toast.LENGTH_SHORT).show()
+                        showWorkspace(project)
+                    } else {
+                        Toast.makeText(this, "Could not delete file", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .show()
         })
         addSpace(8)
         content.addView(button("Back to file list") { showWorkspace(project) })
