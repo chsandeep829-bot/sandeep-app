@@ -2,6 +2,10 @@ package com.sandeep.appbuilder
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
+import android.net.Uri
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.os.Bundle
 import android.graphics.Color
 import android.graphics.Typeface
@@ -12,6 +16,8 @@ import android.view.inputmethod.InputMethodManager
 import android.content.Context
 import android.widget.*
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class MainActivity : Activity() {
     private val bg = Color.rgb(12, 13, 18)
@@ -23,6 +29,7 @@ class MainActivity : Activity() {
     private val projects = mutableListOf<String>()
     private var activeProject: String? = null
     private var activeFile: File? = null
+    private var pendingExport: File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -257,7 +264,7 @@ class MainActivity : Activity() {
         addSpace(8)
         content.addView(button("Create file") {
             val name = filename.text.toString().trim()
-            if (name.isBlank() || name.contains("/") || name == "." || name == "..") {
+            if (name.isBlank() || name.contains("/") || name.contains("\\\\") || name == "." || name == "..") {
                 filename.error = "Enter a valid file name"
             } else {
                 val target = File(folder, name)
@@ -265,6 +272,24 @@ class MainActivity : Activity() {
                 else { target.writeText(""); showWorkspace(project) }
             }
         })
+        addSpace(8)
+        content.addView(button("Add starter website") {
+            val html = File(folder, "index.html")
+            val css = File(folder, "style.css")
+            val js = File(folder, "script.js")
+            if (html.exists() || css.exists() || js.exists()) {
+                Toast.makeText(this, "Starter files already exist; existing files were not changed.", Toast.LENGTH_LONG).show()
+            } else {
+                html.writeText("<!doctype html>\\n<html lang=\\"en\\">\\n<head>\\n  <meta charset=\\"utf-8\\">\\n  <meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\">\\n  <title>My Website</title>\\n  <link rel=\\"stylesheet\\" href=\\"style.css\\">\\n</head>\\n<body>\\n  <main><h1>Welcome</h1><p>Your new website starts here.</p><button id=\\"hello\\">Click me</button></main>\\n  <script src=\\"script.js\\"></script>\\n</body>\\n</html>")
+                css.writeText("body { font-family: system-ui, sans-serif; margin: 0; padding: 3rem; background: #f4f4f8; color: #202033; } main { max-width: 42rem; margin: auto; } button { padding: .7rem 1rem; border: 0; border-radius: .6rem; background: #7357e8; color: white; }")
+                js.writeText("document.querySelector('#hello')?.addEventListener('click', () => alert('Hello from your website!'));")
+                showWorkspace(project)
+            }
+        })
+        addSpace(8)
+        content.addView(button("Preview website") { showPreview(project) })
+        addSpace(8)
+        content.addView(button("Export project ZIP") { exportProject(project) })
         addSpace(16)
         content.addView(text("PROJECT FILES", 12f, muted, true))
         addSpace(8)
@@ -285,6 +310,83 @@ class MainActivity : Activity() {
         }
         addSpace(12)
         content.addView(button("Back to projects") { showProjects() })
+    }
+
+    private fun showPreview(project: String) {
+        val html = File(projectDirectory(project), "index.html")
+        if (!html.exists()) {
+            Toast.makeText(this, "Create index.html or add the starter website first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        setPage("Website preview", project)
+        val web = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = false
+            webViewClient = WebViewClient()
+            setBackgroundColor(Color.WHITE)
+            loadDataWithBaseURL(
+                "https://local-project.invalid/",
+                html.readText(),
+                "text/html",
+                "UTF-8",
+                null
+            )
+        }
+        content.addView(web, LinearLayout.LayoutParams(-1, dp(480)))
+        addSpace(10)
+        content.addView(button("Back to workspace") { showWorkspace(project) })
+    }
+
+    private fun exportProject(project: String) {
+        val folder = projectDirectory(project)
+        val files = folder.walkTopDown().filter { it.isFile }.toList()
+        if (files.isEmpty()) {
+            Toast.makeText(this, "There are no files to export.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val zip = File(cacheDir, "sandeep-${project.replace(Regex("[^A-Za-z0-9_-]"), "_")}.zip")
+        try {
+            ZipOutputStream(zip.outputStream().buffered()).use { output ->
+                files.forEach { file ->
+                    val relative = file.relativeTo(folder).invariantSeparatorsPath
+                    output.putNextEntry(ZipEntry(relative))
+                    file.inputStream().use { input -> input.copyTo(output) }
+                    output.closeEntry()
+                }
+            }
+            pendingExport = zip
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/zip"
+                putExtra(Intent.EXTRA_TITLE, zip.name)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, 7101)
+        } catch (error: Exception) {
+            Toast.makeText(this, "Export failed: ${error.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("Use the Activity Result API when modernizing this screen.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 7101 && resultCode == RESULT_OK && data?.data != null) {
+            try {
+                val source = pendingExport ?: throw IllegalStateException("Export file not found")
+                contentResolver.openOutputStream(data.data!!)?.use { output ->
+                    source.inputStream().use { input -> input.copyTo(output) }
+                } ?: throw IllegalStateException("Could not open the selected destination")
+                Toast.makeText(this, "Project ZIP exported.", Toast.LENGTH_LONG).show()
+            } catch (error: Exception) {
+                Toast.makeText(this, "Export failed: ${error.message}", Toast.LENGTH_LONG).show()
+            } finally {
+                pendingExport?.delete()
+                pendingExport = null
+            }
+        } else if (requestCode == 7101) {
+            pendingExport?.delete()
+            pendingExport = null
+        }
     }
 
     private fun openFile(project: String, file: File) {
