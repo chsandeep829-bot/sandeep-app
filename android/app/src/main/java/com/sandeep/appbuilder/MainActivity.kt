@@ -233,6 +233,130 @@ class MainActivity : Activity() {
             }.start()
         }
         content.addView(send)
+        addSpace(10)
+        content.addView(button("Generate a website project with AI") { showAIGenerateDialog() })
+    }
+
+    private fun showAIGenerateDialog() {
+        if (readGatewayKey() == null) {
+            Toast.makeText(this, "Connect Sandeep AI Gateway in Settings first.", Toast.LENGTH_LONG).show()
+            showSettings()
+            return
+        }
+        val projectName = EditText(this).apply {
+            hint = "Project name"
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(panel)
+        }
+        val requirements = EditText(this).apply {
+            hint = "Describe the website, pages, sections, style and features…"
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
+            minLines = 4
+            gravity = Gravity.TOP
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(panel)
+        }
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(projectName)
+            addView(requirements, LinearLayout.LayoutParams(-1, dp(120)).apply { topMargin = dp(10) })
+            addView(text("Generates a static HTML/CSS/JavaScript website locally. It will not execute shell commands or install packages.", 12f, muted))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Generate website with AI")
+            .setView(wrapper)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Generate", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val name = projectName.text.toString().trim()
+                        val brief = requirements.text.toString().trim()
+                        if (name.isBlank()) {
+                            projectName.error = "Enter a project name"
+                            return@setOnClickListener
+                        }
+                        if (brief.length < 10) {
+                            requirements.error = "Describe what you want to build"
+                            return@setOnClickListener
+                        }
+                        if (projects.any { it.equals(name, ignoreCase = true) }) {
+                            projectName.error = "A project with this name already exists"
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        generateWebsiteProject(name, brief)
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun generateWebsiteProject(project: String, brief: String) {
+        val apiKey = readGatewayKey() ?: return
+        val loading = ProgressBar(this)
+        val status = text("Sandeep AI is creating your website files…", 13f, muted)
+        content.addView(status)
+        content.addView(loading)
+        Thread {
+            val system = """You are Sandeep AI, a senior frontend developer. Create a polished, responsive static website using only HTML, CSS and browser JavaScript. Return ONLY valid JSON with this exact shape: {"files":[{"path":"index.html","content":"..."}]}. Include index.html, style.css and script.js, plus optional local assets only if they are text SVG files. Keep paths relative, do not use ../, absolute paths, hidden files, package managers, shell commands, backend services, external API secrets or remote scripts. Use accessible semantic HTML, mobile responsive CSS and working client-side interactions. Do not include markdown fences or explanations. Keep each file under 120 KB and total response concise."""
+            val result = gatewayCompletion(apiKey, system, brief)
+            var created = false
+            var message = result.second
+            if (result.first in 200..299) {
+                try {
+                    val raw = result.second.trim()
+                        .removePrefix("```json").removePrefix("```")
+                        .removeSuffix("```").trim()
+                    val files = org.json.JSONObject(raw).getJSONArray("files")
+                    require(files.length() in 1..30) { "AI must return between 1 and 30 files." }
+                    val base = projectDirectory(project)
+                    var total = 0L
+                    val written = mutableListOf<File>()
+                    for (i in 0 until files.length()) {
+                        val item = files.getJSONObject(i)
+                        val relative = item.getString("path").replace('\\', '/')
+                        val parts = relative.split("/")
+                        val target = File(base, relative).canonicalFile
+                        require(relative.isNotBlank() && !relative.startsWith("/") && !relative.startsWith(".") &&
+                            parts.none { it.isBlank() || it == "." || it == ".." } &&
+                            target.path.startsWith(base.canonicalPath + File.separator)) { "AI returned an unsafe file path." }
+                        require(relative.endsWith(".html") || relative.endsWith(".css") || relative.endsWith(".js") || relative.endsWith(".svg")) {
+                            "Only HTML, CSS, JavaScript and SVG files are allowed in this generator."
+                        }
+                        val body = item.getString("content")
+                        require(body.toByteArray(Charsets.UTF_8).size <= 120 * 1024) { "A generated file exceeded 120 KB." }
+                        total += body.toByteArray(Charsets.UTF_8).size
+                        require(total <= 2L * 1024L * 1024L) { "Generated project exceeded 2 MB." }
+                        target.parentFile?.mkdirs()
+                        target.writeText(body)
+                        written.add(target)
+                    }
+                    require(written.any { it.name.equals("index.html", true) }) { "AI did not create index.html." }
+                    projects.add(project)
+                    getPreferences(Context.MODE_PRIVATE).edit().putStringSet("projects", projects.toSet()).apply()
+                    created = true
+                    message = "Created ${written.size} files."
+                } catch (error: Exception) {
+                    projectDirectory(project).deleteRecursively()
+                    message = "Could not create project: ${error.message}"
+                }
+            }
+            runOnUiThread {
+                status.text = message
+                loading.visibility = View.GONE
+                if (created) {
+                    Toast.makeText(this, "AI website project created.", Toast.LENGTH_LONG).show()
+                    showWorkspace(project)
+                } else {
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     private fun saveGatewayKey(value: String) {
@@ -262,7 +386,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun gatewayChat(apiKey: String, message: String): Pair<Int, String> {
+    private fun gatewayChat(apiKey: String, message: String): Pair<Int, String> =
+        gatewayCompletion(apiKey, "You are Sandeep AI, a helpful coding and app-building assistant.", message)
+
+    private fun gatewayCompletion(apiKey: String, system: String, message: String): Pair<Int, String> {
         val connection = URL("https://sandeep-ai-gateway.fancy-sunset-3893.workers.dev/v1/chat/completions")
             .openConnection() as HttpURLConnection
         return try {
@@ -273,12 +400,10 @@ class MainActivity : Activity() {
             connection.setRequestProperty("Authorization", "Bearer $apiKey")
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             connection.setRequestProperty("Accept", "application/json")
-            val payload = org.json.JSONObject()
-                .put("model", "auto")
-                .put("stream", false)
-                .put("messages", org.json.JSONArray().put(
-                    org.json.JSONObject().put("role", "user").put("content", message)
-                ))
+            val messages = org.json.JSONArray()
+                .put(org.json.JSONObject().put("role", "system").put("content", system))
+                .put(org.json.JSONObject().put("role", "user").put("content", message))
+            val payload = org.json.JSONObject().put("model", "auto").put("stream", false).put("messages", messages)
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
