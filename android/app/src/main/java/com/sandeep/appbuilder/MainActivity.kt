@@ -4,6 +4,9 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.os.Bundle
@@ -16,6 +19,14 @@ import android.view.inputmethod.InputMethodManager
 import android.content.Context
 import android.widget.*
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.ByteBuffer
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import java.util.zip.ZipInputStream
@@ -521,19 +532,195 @@ class MainActivity : Activity() {
         content.addView(button("Back to file list") { showWorkspace(project) })
     }
     private fun showSettings() {
-        setPage("Settings", "App information and service status.")
+        setPage("Settings", "App information and service connections.")
         val c = card()
         c.addView(text("Sandeep App Builder", 18f, Color.WHITE, true))
         addSpace(8)
         c.addView(text("Version 1.1.0 • Native Android interface", 13f, muted))
         addSpace(16)
-        c.addView(text("AI service: Not connected", 14f, Color.rgb(255, 190, 100), true))
+        c.addView(text("AI service: Secure backend pending", 14f, Color.rgb(255, 190, 100), true))
         addSpace(8)
         c.addView(text("Project runtime: Not connected", 14f, muted))
         addSpace(8)
-        c.addView(text("GitHub sync: Not connected", 14f, muted))
-        addSpace(16)
-        c.addView(text("No API key is embedded in this application. Connect services through a secured backend before enabling cloud features.", 13f, muted))
+        c.addView(text(if (readGitHubToken() == null) "GitHub: Not connected" else "GitHub: Token saved securely on this device", 14f, muted))
+        addSpace(14)
+        c.addView(text("GitHub access is encrypted with an Android Keystore key. The token is not written into project files or sent to Sandeep's server.", 13f, muted))
+        addSpace(12)
+        c.addView(button(if (readGitHubToken() == null) "Connect GitHub" else "Update GitHub token") { showGitHubConnectDialog() })
+        addSpace(8)
+        if (readGitHubToken() != null) {
+            c.addView(button("View my GitHub repositories") { loadGitHubRepositories() })
+            addSpace(8)
+            c.addView(button("Disconnect GitHub") {
+                getPreferences(Context.MODE_PRIVATE).edit().remove("github_token_enc").apply()
+                showSettings()
+                Toast.makeText(this, "GitHub token removed from this device.", Toast.LENGTH_SHORT).show()
+            })
+        }
         content.addView(c)
+    }
+
+    private fun getOrCreateEncryptionKey(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val alias = "sandeep_appbuilder_github_token"
+        val existing = store.getKey(alias, null) as? SecretKey
+        if (existing != null) return existing
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                alias,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build()
+        )
+        return generator.generateKey()
+    }
+
+    private fun saveGitHubToken(token: String) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateEncryptionKey())
+        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        val packed = ByteBuffer.allocate(4 + cipher.iv.size + encrypted.size)
+            .putInt(cipher.iv.size).put(cipher.iv).put(encrypted).array()
+        getPreferences(Context.MODE_PRIVATE).edit()
+            .putString("github_token_enc", Base64.encodeToString(packed, Base64.NO_WRAP))
+            .apply()
+    }
+
+    private fun readGitHubToken(): String? {
+        return try {
+            val value = getPreferences(Context.MODE_PRIVATE).getString("github_token_enc", null) ?: return null
+            val packed = ByteBuffer.wrap(Base64.decode(value, Base64.NO_WRAP))
+            val ivSize = packed.int
+            require(ivSize in 12..16)
+            val iv = ByteArray(ivSize).also { packed.get(it) }
+            val encrypted = ByteArray(packed.remaining()).also { packed.get(it) }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateEncryptionKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(encrypted), Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun showGitHubConnectDialog() {
+        val tokenInput = EditText(this).apply {
+            hint = "GitHub personal access token"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(panel)
+        }
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(tokenInput)
+            addView(text("Use a fine-grained token with repository access. Never share it in chat or screenshots.", 12f, muted))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Connect GitHub")
+            .setView(wrapper)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Verify and save", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val token = tokenInput.text.toString().trim()
+                        if (token.isBlank()) {
+                            tokenInput.error = "Enter a token"
+                            return@setOnClickListener
+                        }
+                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                        Thread {
+                            val result = githubRequest(token, "GET", "/user")
+                            runOnUiThread {
+                                if (result.first in 200..299) {
+                                    try {
+                                        saveGitHubToken(token)
+                                        dialog.dismiss()
+                                        showSettings()
+                                        Toast.makeText(this, "GitHub connected securely.", Toast.LENGTH_LONG).show()
+                                    } catch (error: Exception) {
+                                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                                        Toast.makeText(this, "Secure storage failed: ${error.message}", Toast.LENGTH_LONG).show()
+                                    }
+                                } else {
+                                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                                    Toast.makeText(this, "GitHub verification failed (HTTP ${result.first}). Check token permissions.", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }.start()
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun githubRequest(token: String, method: String, path: String): Pair<Int, String> {
+        val connection = (URL("https://api.github.com$path").openConnection() as HttpURLConnection)
+        return try {
+            connection.requestMethod = method
+            connection.connectTimeout = 15000
+            connection.readTimeout = 15000
+            connection.setRequestProperty("Accept", "application/vnd.github+json")
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            connection.setRequestProperty("User-Agent", "Sandeep-App-Builder-Android")
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            code to body
+        } catch (error: Exception) {
+            -1 to (error.message ?: "Network error")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun loadGitHubRepositories() {
+        val token = readGitHubToken()
+        if (token == null) {
+            Toast.makeText(this, "Connect GitHub first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val loading = ProgressBar(this)
+        content.addView(loading)
+        Thread {
+            val result = githubRequest(token, "GET", "/user/repos?sort=updated&per_page=50")
+            runOnUiThread {
+                loading.visibility = View.GONE
+                if (result.first !in 200..299) {
+                    Toast.makeText(this, "Could not load repositories (HTTP ${result.first}).", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                try {
+                    val repos = org.json.JSONArray(result.second)
+                    setPage("GitHub repositories", "Repositories linked to your GitHub account.")
+                    if (repos.length() == 0) {
+                        content.addView(text("No repositories found.", 14f, muted))
+                    }
+                    for (i in 0 until repos.length()) {
+                        val repo = repos.getJSONObject(i)
+                        val item = card()
+                        item.addView(text(repo.optString("full_name"), 15f, Color.WHITE, true))
+                        addSpace(5)
+                        item.addView(text(if (repo.optBoolean("private")) "Private repository" else "Public repository", 12f, muted))
+                        addSpace(8)
+                        item.addView(button("Open on GitHub") {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(repo.optString("html_url"))))
+                        })
+                        content.addView(item)
+                        addSpace(8)
+                    }
+                    content.addView(button("Back to settings") { showSettings() })
+                } catch (error: Exception) {
+                    Toast.makeText(this, "Invalid GitHub response: ${error.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 }
