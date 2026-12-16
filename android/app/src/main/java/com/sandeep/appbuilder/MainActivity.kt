@@ -429,6 +429,7 @@ class MainActivity : Activity() {
                 }
                 val root = projectDirectory(name).canonicalFile
                 var imported = 0
+                var totalBytes = 0L
                 try {
                     contentResolver.openInputStream(uri)?.use { raw ->
                         ZipInputStream(raw).use { zip ->
@@ -441,11 +442,22 @@ class MainActivity : Activity() {
                                 if (entry.isDirectory) {
                                     target.mkdirs()
                                 } else {
-                                    target.parentFile?.mkdirs()
-                                    target.outputStream().buffered().use { output -> zip.copyTo(output) }
                                     imported++
-                                    if (imported > 500 || target.length() > 10L * 1024L * 1024L) {
-                                        throw IllegalArgumentException("ZIP exceeds the import limits")
+                                    if (imported > 500) throw IllegalArgumentException("ZIP contains too many files")
+                                    target.parentFile?.mkdirs()
+                                    var entryBytes = 0L
+                                    target.outputStream().buffered().use { output ->
+                                        val buffer = ByteArray(8192)
+                                        while (true) {
+                                            val count = zip.read(buffer)
+                                            if (count < 0) break
+                                            entryBytes += count
+                                            totalBytes += count
+                                            if (entryBytes > 5L * 1024L * 1024L || totalBytes > 25L * 1024L * 1024L) {
+                                                throw IllegalArgumentException("ZIP exceeds the 25 MB import limit")
+                                            }
+                                            output.write(buffer, 0, count)
+                                        }
                                     }
                                 }
                                 zip.closeEntry()
