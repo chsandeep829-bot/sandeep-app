@@ -18,6 +18,7 @@ import android.widget.*
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import java.util.zip.ZipInputStream
 
 class MainActivity : Activity() {
     private val bg = Color.rgb(12, 13, 18)
@@ -211,6 +212,15 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Project added on this device.", Toast.LENGTH_SHORT).show()
             }
         })
+        addSpace(8)
+        content.addView(button("Import project ZIP") {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/zip"
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, 7102)
+        })
         addSpace(18)
         if (projects.isEmpty()) {
             content.addView(text("No projects yet. Create your first project above.", 14f, muted))
@@ -390,7 +400,69 @@ class MainActivity : Activity() {
         } else if (requestCode == 7101) {
             pendingExport?.delete()
             pendingExport = null
+        } else if (requestCode == 7102 && resultCode == RESULT_OK && data?.data != null) {
+            importProjectZip(data.data!!)
         }
+    }
+
+    private fun importProjectZip(uri: Uri) {
+        val suggested = "Imported project ${projects.size + 1}"
+        val nameInput = EditText(this).apply {
+            setText(suggested)
+            setTextColor(Color.WHITE)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(panel)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Name imported project")
+            .setView(nameInput)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Import") { _, _ ->
+                val name = nameInput.text.toString().trim()
+                if (name.isBlank() || name.contains("/") || name.contains("\\\\")) {
+                    Toast.makeText(this, "Enter a valid project name.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                if (projects.any { it.equals(name, ignoreCase = true) }) {
+                    Toast.makeText(this, "A project with this name already exists.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val root = projectDirectory(name).canonicalFile
+                var imported = 0
+                try {
+                    contentResolver.openInputStream(uri)?.use { raw ->
+                        ZipInputStream(raw).use { zip ->
+                            var entry = zip.nextEntry
+                            while (entry != null) {
+                                val target = File(root, entry.name).canonicalFile
+                                if (target.path != root.path && !target.path.startsWith(root.path + File.separator)) {
+                                    throw SecurityException("ZIP contains an unsafe file path")
+                                }
+                                if (entry.isDirectory) {
+                                    target.mkdirs()
+                                } else {
+                                    target.parentFile?.mkdirs()
+                                    target.outputStream().buffered().use { output -> zip.copyTo(output) }
+                                    imported++
+                                    if (imported > 500 || target.length() > 10L * 1024L * 1024L) {
+                                        throw IllegalArgumentException("ZIP exceeds the import limits")
+                                    }
+                                }
+                                zip.closeEntry()
+                                entry = zip.nextEntry
+                            }
+                        }
+                    } ?: throw IllegalStateException("Could not read selected ZIP")
+                    projects.add(name)
+                    getPreferences(Context.MODE_PRIVATE).edit().putStringSet("projects", projects.toSet()).apply()
+                    showProjects()
+                    Toast.makeText(this, "Imported $imported files.", Toast.LENGTH_LONG).show()
+                } catch (error: Exception) {
+                    root.deleteRecursively()
+                    Toast.makeText(this, "Import failed: ${error.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+            .show()
     }
 
     private fun openFile(project: String, file: File) {
