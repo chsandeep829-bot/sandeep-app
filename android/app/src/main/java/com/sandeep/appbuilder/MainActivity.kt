@@ -639,7 +639,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
             addView(tokenInput)
-            addView(text("Use a fine-grained token with repository access. Never share it in chat or screenshots.", 12f, muted))
+            addView(text("Use a fine-grained token with Metadata read and Contents read/write for the target repositories. Never share it in chat or screenshots.", 12f, muted))
         }
         AlertDialog.Builder(this)
             .setTitle("Connect GitHub")
