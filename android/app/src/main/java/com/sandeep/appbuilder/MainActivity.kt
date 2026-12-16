@@ -176,28 +176,127 @@ class MainActivity : Activity() {
     }
 
     private fun showChat() {
-        setPage("AI workspace", "Describe the app or website you want to build.")
+        setPage("AI workspace", "Chat with your Sandeep AI Gateway account.")
         val info = card()
         info.addView(text("Sandeep AI Gateway", 16f, Color.WHITE, true))
         addSpace(7)
-        info.addView(text("The native chat screen is ready. A secure authenticated mobile API is still required before messages can be sent. The gateway key will not be stored in this APK.", 13f, muted))
+        info.addView(text(if (readGatewayKey() == null) "Add your personal Gateway API key in Settings to enable AI chat. The key is encrypted on this device and is never built into the APK." else "Gateway connected. Requests go directly to your configured Sandeep AI Gateway endpoint using your personal API key.", 13f, muted))
         content.addView(info)
-        addSpace(16)
+        addSpace(12)
+        val transcript = text("Your AI conversation will appear here.", 14f, muted)
+        transcript.setPadding(dp(14), dp(14), dp(14), dp(14))
+        transcript.background = rounded(panel)
+        content.addView(transcript)
+        addSpace(12)
         val prompt = EditText(this).apply {
-            hint = "Describe your app idea…"
+            hint = "Describe the app or website you want to build…"
             setHintTextColor(muted)
             setTextColor(Color.WHITE)
             textSize = 15f
-            minLines = 4
+            minLines = 3
             gravity = Gravity.TOP
             setPadding(dp(14), dp(14), dp(14), dp(14))
             background = rounded(panel)
         }
-        content.addView(prompt, LinearLayout.LayoutParams(-1, dp(130)))
+        content.addView(prompt, LinearLayout.LayoutParams(-1, dp(116)))
         addSpace(10)
-        content.addView(button("Connect AI service to send") {
-            Toast.makeText(this, "Secure mobile AI API is not connected yet.", Toast.LENGTH_LONG).show()
-        })
+        val send = button("Send to Sandeep AI") {
+            val apiKey = readGatewayKey()
+            val message = prompt.text.toString().trim()
+            if (apiKey == null) {
+                Toast.makeText(this, "Add your Gateway API key in Settings first.", Toast.LENGTH_LONG).show()
+                showSettings()
+                return@button
+            }
+            if (message.isBlank()) {
+                prompt.error = "Enter a message"
+                return@button
+            }
+            send.isEnabled = false
+            send.alpha = 0.55f
+            val previous = transcript.text.toString()
+            transcript.text = (if (previous == "Your AI conversation will appear here.") "" else "$previous\\n\\n") + "You: $message\\n\\nSandeep AI: Thinking…"
+            transcript.setTextColor(Color.WHITE)
+            prompt.setText("")
+            Thread {
+                val result = gatewayChat(apiKey, message)
+                runOnUiThread {
+                    send.isEnabled = true
+                    send.alpha = 1f
+                    val answer = result.second
+                    val current = transcript.text.toString()
+                    transcript.text = current.substringBeforeLast("Sandeep AI: Thinking…") + "Sandeep AI: $answer"
+                    if (result.first !in 200..299) {
+                        Toast.makeText(this, "Gateway request failed (HTTP ${result.first}). Check your API key and Gateway status.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.start()
+        }
+        content.addView(send)
+    }
+
+    private fun saveGatewayKey(value: String) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateEncryptionKey())
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        val packed = ByteBuffer.allocate(4 + cipher.iv.size + encrypted.size)
+            .putInt(cipher.iv.size).put(cipher.iv).put(encrypted).array()
+        getPreferences(Context.MODE_PRIVATE).edit()
+            .putString("gateway_api_key_enc", Base64.encodeToString(packed, Base64.NO_WRAP))
+            .apply()
+    }
+
+    private fun readGatewayKey(): String? {
+        return try {
+            val value = getPreferences(Context.MODE_PRIVATE).getString("gateway_api_key_enc", null) ?: return null
+            val packed = ByteBuffer.wrap(Base64.decode(value, Base64.NO_WRAP))
+            val ivSize = packed.int
+            require(ivSize in 12..16)
+            val iv = ByteArray(ivSize).also { packed.get(it) }
+            val encrypted = ByteArray(packed.remaining()).also { packed.get(it) }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateEncryptionKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(encrypted), Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun gatewayChat(apiKey: String, message: String): Pair<Int, String> {
+        val connection = URL("https://sandeep-ai-gateway.fancy-sunset-3893.workers.dev/v1/chat/completions")
+            .openConnection() as HttpURLConnection
+        return try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 20000
+            connection.readTimeout = 90000
+            connection.doOutput = true
+            connection.setRequestProperty("Authorization", "Bearer $apiKey")
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.setRequestProperty("Accept", "application/json")
+            val payload = org.json.JSONObject()
+                .put("model", "auto")
+                .put("stream", false)
+                .put("messages", org.json.JSONArray().put(
+                    org.json.JSONObject().put("role", "user").put("content", message)
+                ))
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code in 200..299) {
+                val content = org.json.JSONObject(response).optJSONArray("choices")
+                    ?.optJSONObject(0)?.optJSONObject("message")?.optString("content")
+                    ?.takeIf { it.isNotBlank() } ?: "The Gateway returned an empty response."
+                code to content
+            } else {
+                val detail = try { org.json.JSONObject(response).optJSONObject("error")?.optString("message") } catch (_: Exception) { null }
+                code to (detail?.takeIf { it.isNotBlank() } ?: "Gateway request failed.")
+            }
+        } catch (error: Exception) {
+            -1 to (error.message ?: "Network error")
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun showProjects() {
@@ -614,8 +713,18 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
         addSpace(8)
         c.addView(text("Version 1.1.0 • Native Android interface", 13f, muted))
         addSpace(16)
-        c.addView(text("AI service: Secure backend pending", 14f, Color.rgb(255, 190, 100), true))
+        c.addView(text(if (readGatewayKey() == null) "AI service: Not connected" else "AI service: Gateway key saved securely", 14f, if (readGatewayKey() == null) Color.rgb(255, 190, 100) else Color.rgb(110, 210, 150), true))
         addSpace(8)
+        c.addView(button(if (readGatewayKey() == null) "Connect Sandeep AI Gateway" else "Update Gateway API key") { showGatewayKeyDialog() })
+        addSpace(8)
+        if (readGatewayKey() != null) {
+            c.addView(button("Disconnect Sandeep AI Gateway") {
+                getPreferences(Context.MODE_PRIVATE).edit().remove("gateway_api_key_enc").apply()
+                showSettings()
+                Toast.makeText(this, "Gateway key removed from this device.", Toast.LENGTH_SHORT).show()
+            })
+            addSpace(8)
+        }
         c.addView(text("Project runtime: Not connected", 14f, muted))
         addSpace(8)
         c.addView(text(if (readGitHubToken() == null) "GitHub: Not connected" else "GitHub: Token saved securely on this device", 14f, muted))
@@ -634,6 +743,48 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
             })
         }
         content.addView(c)
+    }
+
+    private fun showGatewayKeyDialog() {
+        val keyInput = EditText(this).apply {
+            hint = "Your personal Sandeep AI Gateway API key"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(panel)
+        }
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(keyInput)
+            addView(text("Use your own API key from your Sandeep AI Gateway dashboard. It is encrypted with Android Keystore and sent only to your Gateway endpoint. Do not enter a shared server secret.", 12f, muted))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Connect Sandeep AI Gateway")
+            .setView(wrapper)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save key", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val key = keyInput.text.toString().trim()
+                        if (key.length < 12) {
+                            keyInput.error = "Enter a valid API key"
+                            return@setOnClickListener
+                        }
+                        try {
+                            saveGatewayKey(key)
+                            dialog.dismiss()
+                            showSettings()
+                            Toast.makeText(this, "Gateway key encrypted and saved on this device.", Toast.LENGTH_LONG).show()
+                        } catch (error: Exception) {
+                            Toast.makeText(this, "Could not save key securely: ${error.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                dialog.show()
+            }
     }
 
     private fun getOrCreateEncryptionKey(): SecretKey {
