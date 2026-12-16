@@ -301,7 +301,21 @@ class MainActivity : Activity() {
             if (html.exists() || css.exists() || js.exists()) {
                 Toast.makeText(this, "Starter files already exist; existing files were not changed.", Toast.LENGTH_LONG).show()
             } else {
-                html.writeText("<!doctype html>\\n<html lang=\\"en\\">\\n<head>\\n  <meta charset=\\"utf-8\\">\\n  <meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\">\\n  <title>My Website</title>\\n  <link rel=\\"stylesheet\\" href=\\"style.css\\">\\n</head>\\n<body>\\n  <main><h1>Welcome</h1><p>Your new website starts here.</p><button id=\\"hello\\">Click me</button></main>\\n  <script src=\\"script.js\\"></script>\\n</body>\\n</html>")
+                html.writeText(
+                    """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My Website</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main><h1>Welcome</h1><p>Your new website starts here.</p><button id="hello">Click me</button></main>
+  <script src="script.js"></script>
+</body>
+</html>"""
+                )
                 css.writeText("body { font-family: system-ui, sans-serif; margin: 0; padding: 3rem; background: #f4f4f8; color: #202033; } main { max-width: 42rem; margin: auto; } button { padding: .7rem 1rem; border: 0; border-radius: .6rem; background: #7357e8; color: white; }")
                 js.writeText("document.querySelector('#hello')?.addEventListener('click', () => alert('Hello from your website!'));")
                 showWorkspace(project)
