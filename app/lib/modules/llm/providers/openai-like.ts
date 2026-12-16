@@ -19,53 +19,24 @@ export default class OpenAILikeProvider extends BaseProvider {
     settings?: IProviderSetting,
     serverEnv: Record<string, string> = {},
   ): Promise<ModelInfo[]> {
-    const { baseUrl, apiKey } = this.getProviderBaseUrlAndKey({
+    const { apiKey } = this.getProviderBaseUrlAndKey({
       apiKeys,
       providerSettings: settings,
       serverEnv,
-      defaultBaseUrlKey: 'OPENAI_LIKE_API_BASE_URL',
-      defaultApiTokenKey: 'OPENAI_LIKE_API_KEY',
+      defaultBaseUrlKey: 'SANDEEP_AI_GATEWAY_API_URL',
+      defaultApiTokenKey: 'SANDEEP_AI_GATEWAY_API_KEY',
     });
 
-    if (!baseUrl || !apiKey) {
+    if (!apiKey) {
       return [];
     }
 
-    try {
-      const response = await fetch(`${baseUrl}/models`, {
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
-        signal: this.createTimeoutSignal(),
-      });
+    // Use the configured gateway model alias instead of calling /models on
+    // every provider refresh. This avoids an unnecessary Worker subrequest
+    // and lets the gateway perform its own model routing.
+    const modelsEnv = serverEnv['OPENAI_LIKE_API_MODELS'] || settings?.OPENAI_LIKE_API_MODELS;
 
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-      }
-
-      const res = (await response.json()) as OpenAIModelsResponse;
-
-      return res.data.map((model) => ({
-        name: model.id,
-        label: model.id,
-        provider: this.name,
-        maxTokenAllowed: 8000,
-      }));
-    } catch (error) {
-      logger.info(`${this.name}: Could not fetch /models endpoint, checking fallback env`, error);
-
-      // Fallback to OPENAI_LIKE_API_MODELS if available
-      // eslint-disable-next-line dot-notation
-      const modelsEnv = serverEnv['OPENAI_LIKE_API_MODELS'] || settings?.OPENAI_LIKE_API_MODELS;
-
-      if (modelsEnv) {
-        logger.info(`${this.name}: Using OPENAI_LIKE_API_MODELS fallback`);
-
-        return this._parseModelsFromEnv(modelsEnv);
-      }
-
-      return [];
-    }
+    return modelsEnv ? this._parseModelsFromEnv(modelsEnv) : this.staticModels;
   }
 
   /**
@@ -156,8 +127,8 @@ export default class OpenAILikeProvider extends BaseProvider {
       apiKeys,
       providerSettings: providerSettings?.[this.name],
       serverEnv: envRecord,
-      defaultBaseUrlKey: 'OPENAI_LIKE_API_BASE_URL',
-      defaultApiTokenKey: 'OPENAI_LIKE_API_KEY',
+      defaultBaseUrlKey: 'SANDEEP_AI_GATEWAY_API_URL',
+      defaultApiTokenKey: 'SANDEEP_AI_GATEWAY_API_KEY',
     });
 
     if (!baseUrl || !apiKey) {
