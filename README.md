@@ -1,14 +1,12 @@
 # Sandeep App Builder
 
-[![bolt.diy: AI-Powered Full-Stack Web Development in the Browser](./public/social_preview_index(1).jpg)](https://bolt.diy)
-
 Welcome to **Sandeep App Builder**, an AI developer workspace that lets you select your preferred LLM for every prompt. Build full-stack web applications in the browser with support for 22+ model providers (OpenAI, Anthropic, Gemini, Groq, xAI, DeepSeek, Ollama, LM Studio, and more), or extend it with any provider supported by the Vercel AI SDK. OpenRouter, Anthropic, OpenAI, and Google are enabled by default; enable and configure other providers in Settings.
 
 [Documentation](https://stackblitz-labs.github.io/bolt.diy/) | [FAQ & Troubleshooting](FAQ.md)
 
 ---
 
-This project is based on the open-source [bolt.diy](https://github.com/stackblitz-labs/bolt.diy) project and retains its MIT-licensed community foundations. Original project credits: [Cole Medin](https://www.youtube.com/@ColeMedin) but has quickly grown into a massive community effort to build the BEST open source AI coding assistant!
+Sandeep App Builder is based on the MIT-licensed [bolt.diy](https://github.com/stackblitz-labs/bolt.diy) project. Credit and thanks to [Cole Medin](https://www.youtube.com/@ColeMedin) and the open-source contributors whose work makes this project possible.
 
 ---
 
@@ -17,6 +15,7 @@ This project is based on the open-source [bolt.diy](https://github.com/stackblit
 - [Quick Start](#quick-start)
 - [Running with Docker](#running-with-docker)
 - [Desktop App (Electron)](#desktop-app-electron)
+- [Sandeep AI Gateway](#sandeep-ai-gateway)
 - [Configuring API Keys and Providers](#configuring-api-keys-and-providers)
 - [Features](#features)
 - [Recent Highlights](#recent-highlights)
