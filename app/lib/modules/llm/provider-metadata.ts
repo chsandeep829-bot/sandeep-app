@@ -1,6 +1,6 @@
 import type { ProviderMetadata } from './types';
 
-export const DEFAULT_PROVIDER_NAME = 'OpenRouter';
+export const DEFAULT_PROVIDER_NAME = 'Sandeep AI Gateway';
 
 // Shared by the model picker and server providers without importing their SDKs.
 export const PROVIDER_METADATA = {
@@ -840,16 +840,24 @@ export const PROVIDER_METADATA = {
     staticModels: [],
   },
   OpenAILike: {
-    name: 'OpenAILike',
+    name: 'Sandeep AI Gateway',
 
     getApiKeyLink: undefined,
 
     config: {
-      baseUrlKey: 'OPENAI_LIKE_API_BASE_URL',
-      apiTokenKey: 'OPENAI_LIKE_API_KEY',
+      baseUrlKey: 'SANDEEP_AI_GATEWAY_API_URL',
+      baseUrl: 'https://sandeep-ai-gateway.fancy-sunset-3893.workers.dev/v1',
+      apiTokenKey: 'SANDEEP_AI_GATEWAY_API_KEY',
     },
 
-    staticModels: [],
+    staticModels: [
+      {
+        name: 'auto',
+        label: 'Sandeep AI Auto (Gateway Routing)',
+        provider: 'Sandeep AI Gateway',
+        maxTokenAllowed: 128000,
+      },
+    ],
   },
   OpenAI: {
     name: 'OpenAI',
