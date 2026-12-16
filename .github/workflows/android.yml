@@ -1,0 +1,72 @@
+name: Android Release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: "Deployed Sandeep App Builder URL (HTTPS)"
+        required: false
+        type: string
+        default: "https://sandeep-app-builder.workers.dev"
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-release:
+    name: Build signed Kotlin release APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Generate one-time random release signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          STORE_PASSWORD="$(openssl rand -base64 32 | tr -d '\n')"
+          KEY_PASSWORD="$(openssl rand -base64 32 | tr -d '\n')"
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/sandeep-release.jks" \
+            -storetype JKS \
+            -storepass "$STORE_PASSWORD" \
+            -keypass "$KEY_PASSWORD" \
+            -alias sandeep-release \
+            -keyalg RSA -keysize 3072 -validity 10000 \
+            -dname "CN=Sandeep App Builder, OU=Android, O=Sandeep Developments, L=Gudivada, ST=Andhra Pradesh, C=IN"
+          {
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/sandeep-release.jks"
+            echo "ANDROID_KEYSTORE_PASSWORD=$STORE_PASSWORD"
+            echo "ANDROID_KEY_ALIAS=sandeep-release"
+            echo "ANDROID_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        env:
+          APP_URL: ${{ inputs.app_url || vars.APP_URL || 'https://sandeep-app-builder.workers.dev' }}
+        run: |
+          cd android
+          chmod +x gradlew 2>/dev/null || true
+          gradle --no-daemon assembleRelease
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sandeep-app-builder-release-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
