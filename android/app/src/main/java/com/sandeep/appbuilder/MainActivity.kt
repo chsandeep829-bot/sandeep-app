@@ -301,33 +301,7 @@ class MainActivity : Activity() {
             }
         })
         addSpace(8)
-        content.addView(button("Add starter website") {
-            val html = File(folder, "index.html")
-            val css = File(folder, "style.css")
-            val js = File(folder, "script.js")
-            if (html.exists() || css.exists() || js.exists()) {
-                Toast.makeText(this, "Starter files already exist; existing files were not changed.", Toast.LENGTH_LONG).show()
-            } else {
-                html.writeText(
-                    """<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>My Website</title>
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
-  <main><h1>Welcome</h1><p>Your new website starts here.</p><button id="hello">Click me</button></main>
-  <script src="script.js"></script>
-</body>
-</html>"""
-                )
-                css.writeText("body { font-family: system-ui, sans-serif; margin: 0; padding: 3rem; background: #f4f4f8; color: #202033; } main { max-width: 42rem; margin: auto; } button { padding: .7rem 1rem; border: 0; border-radius: .6rem; background: #7357e8; color: white; }")
-                js.writeText("document.querySelector('#hello')?.addEventListener('click', () => alert('Hello from your website!'));")
-                showWorkspace(project)
-            }
-        })
+        content.addView(button("Choose starter template") { showTemplatePicker(project) })
         addSpace(8)
         content.addView(button("Preview website") { showPreview(project) })
         addSpace(8)
@@ -358,6 +332,81 @@ class MainActivity : Activity() {
         }
         addSpace(12)
         content.addView(button("Back to projects") { showProjects() })
+    }
+
+    private fun showTemplatePicker(project: String) {
+        val choices = arrayOf("Personal portfolio", "Business landing page", "Product launch page")
+        AlertDialog.Builder(this)
+            .setTitle("Choose a starter template")
+            .setItems(choices) { _, which -> createStarterTemplate(project, which) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun createStarterTemplate(project: String, template: Int) {
+        val folder = projectDirectory(project)
+        val targets = listOf("index.html", "style.css", "script.js").map { File(folder, it) }
+        if (targets.any { it.exists() }) {
+            AlertDialog.Builder(this)
+                .setTitle("Starter files already exist")
+                .setMessage("To protect your work, the template will not overwrite index.html, style.css or script.js. Rename or remove those files first.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+
+        val (title, eyebrow, headline, description, action, background, accentColor) = when (template) {
+            0 -> listOf("My Portfolio", "HELLO, I'M A CREATOR", "Ideas made real.", "A simple place to introduce yourself, show selected work and help people get in touch.", "Explore my work", "#101827", "#8B70FF")
+            1 -> listOf("Your Business", "WELCOME", "A better way to get things done.", "Tell visitors what your business offers, who you help and how they can contact you.", "Contact us", "#10251F", "#31B88A")
+            else -> listOf("Product Launch", "INTRODUCING", "Meet your next favourite tool.", "Explain the problem your product solves, highlight its benefits and invite visitors to learn more.", "Get started", "#21172D", "#D58CFF")
+        }
+
+        val html = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="$description">
+  <title>$title</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top"><a class="brand" href="#">$title</a><nav><a href="#about">About</a><a href="#contact">Contact</a></nav></header>
+  <main>
+    <section class="hero">
+      <p class="eyebrow">$eyebrow</p>
+      <h1>$headline</h1>
+      <p class="intro">$description</p>
+      <a class="cta" href="#contact">$action</a>
+    </section>
+    <section id="about" class="section"><h2>Made with purpose</h2><p>Replace this section with your story, services, project details or product features.</p></section>
+    <section id="contact" class="section contact"><h2>Let's connect</h2><p>Add your email address and social links here.</p><a href="mailto:hello@example.com">hello@example.com</a></section>
+  </main>
+  <footer>© <span id="year"></span> $title. Built with Sandeep App Builder.</footer>
+  <script src="script.js"></script>
+</body>
+</html>"""
+        val css = """* { box-sizing: border-box; }
+:root { color-scheme: dark; }
+body { margin: 0; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: $background; color: #f7f5ff; line-height: 1.6; }
+.top { max-width: 1080px; margin: auto; padding: 24px; display: flex; justify-content: space-between; align-items: center; }
+.brand { color: white; font-weight: 800; text-decoration: none; }
+nav { display: flex; gap: 22px; } nav a { color: #c7c4d5; text-decoration: none; }
+main { max-width: 1080px; margin: auto; padding: 30px 24px; }
+.hero { padding: 90px 0 100px; max-width: 760px; }
+.eyebrow { color: $accentColor; font-size: 12px; font-weight: 800; letter-spacing: .16em; }
+h1 { font-size: clamp(42px, 8vw, 76px); line-height: 1.05; letter-spacing: -.04em; margin: 16px 0; }
+.intro { color: #c7c4d5; font-size: 18px; max-width: 620px; }
+.cta { display: inline-block; margin-top: 22px; padding: 13px 20px; background: $accentColor; color: #111; border-radius: 12px; text-decoration: none; font-weight: 800; }
+.section { border-top: 1px solid #ffffff20; padding: 48px 0; max-width: 700px; }
+.section p, .section a { color: #c7c4d5; }
+footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; color: #aaa6bb; font-size: 13px; }
+@media (max-width: 600px) { .top { padding: 18px; } nav { gap: 12px; } .hero { padding: 60px 0 72px; } }"""
+        targets[0].writeText(html)
+        targets[1].writeText(css)
+        targets[2].writeText("document.querySelector('#year').textContent = new Date().getFullYear();")
+        showWorkspace(project)
+        Toast.makeText(this, "Starter template added. Edit the files to customize it.", Toast.LENGTH_LONG).show()
     }
 
     private fun folderPreviewBase(project: String): String =
