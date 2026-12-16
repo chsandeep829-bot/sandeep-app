@@ -200,7 +200,8 @@ class MainActivity : Activity() {
         }
         content.addView(prompt, LinearLayout.LayoutParams(-1, dp(116)))
         addSpace(10)
-        val send = button("Send to Sandeep AI") {
+        lateinit var send: TextView
+        send = button("Send to Sandeep AI") {
             val apiKey = readGatewayKey()
             val message = prompt.text.toString().trim()
             if (apiKey == null) {
@@ -215,7 +216,7 @@ class MainActivity : Activity() {
             send.isEnabled = false
             send.alpha = 0.55f
             val previous = transcript.text.toString()
-            transcript.text = (if (previous == "Your AI conversation will appear here.") "" else "$previous\\n\\n") + "You: $message\\n\\nSandeep AI: Thinking…"
+            transcript.text = (if (previous == "Your AI conversation will appear here.") "" else "$previous\n\n") + "You: $message\n\nSandeep AI: Thinking…"
             transcript.setTextColor(Color.WHITE)
             prompt.setText("")
             Thread {
