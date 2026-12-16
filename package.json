@@ -1,6 +1,6 @@
 {
-  "name": "bolt",
-  "description": "An AI Agent",
+  "name": "sandeep-app-builder",
+  "description": "Sandeep App Builder - AI-powered full-stack application builder",
   "private": true,
   "license": "MIT",
   "sideEffects": false,
