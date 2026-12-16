@@ -286,7 +286,7 @@ class MainActivity : Activity() {
         addSpace(8)
         content.addView(button("Create file") {
             val name = filename.text.toString().trim()
-            val relative = name.replace("\\\\", "/")
+            val relative = name.replace('\\', '/')
             val parts = relative.split("/")
             val target = File(folder, relative).canonicalFile
             val rootPath = folder.canonicalPath + File.separator
