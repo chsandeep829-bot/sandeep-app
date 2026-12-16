@@ -7,11 +7,11 @@ import { FirstRunOnboarding } from '~/components/onboarding/FirstRunOnboarding';
 import BackgroundRays from '~/components/ui/BackgroundRays';
 
 export const meta: MetaFunction = () => {
-  return [{ title: 'Bolt' }, { name: 'description', content: 'Build web apps or edit an existing project with Bolt.' }];
+  return [{ title: 'Sandeep App Builder' }, { name: 'description', content: 'Build full-stack web applications with AI using Sandeep App Builder, powered by Sandeep AI Gateway.' }];
 };
 
 /**
- * Landing page component for Bolt
+ * Landing page component for Sandeep App Builder
  * Note: Settings functionality should ONLY be accessed through the sidebar menu.
  * Do not add settings button/panel to this landing page as it was intentionally removed
  * to keep the UI clean and consistent with the design system.
