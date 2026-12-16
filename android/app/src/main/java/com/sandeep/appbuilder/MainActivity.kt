@@ -21,6 +21,7 @@ import android.widget.*
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -325,6 +326,11 @@ class MainActivity : Activity() {
         content.addView(button("Preview website") { showPreview(project) })
         addSpace(8)
         content.addView(button("Export project ZIP") { exportProject(project) })
+        addSpace(8)
+        if (readGitHubToken() != null) {
+            content.addView(button("Push project to GitHub") { pushProjectToGitHub(project) })
+            addSpace(8)
+        }
         addSpace(16)
         content.addView(text("PROJECT FILES", 12f, muted, true))
         addSpace(8)
@@ -674,7 +680,7 @@ class MainActivity : Activity() {
             }
     }
 
-    private fun githubRequest(token: String, method: String, path: String): Pair<Int, String> {
+    private fun githubRequest(token: String, method: String, path: String, body: String? = null): Pair<Int, String> {
         val connection = (URL("https://api.github.com$path").openConnection() as HttpURLConnection)
         return try {
             connection.requestMethod = method
@@ -684,6 +690,11 @@ class MainActivity : Activity() {
             connection.setRequestProperty("Authorization", "Bearer $token")
             connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
             connection.setRequestProperty("User-Agent", "Sandeep-App-Builder-Android")
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
@@ -693,6 +704,118 @@ class MainActivity : Activity() {
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun pushProjectToGitHub(project: String) {
+        val token = readGitHubToken()
+        if (token == null) {
+            Toast.makeText(this, "Connect GitHub in Settings first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val files = projectDirectory(project).walkTopDown().filter { it.isFile }.toList()
+        if (files.isEmpty()) {
+            Toast.makeText(this, "This project has no files to push.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (files.size > 50 || files.any { it.length() > 900L * 1024L } || files.sumOf { it.length() } > 8L * 1024L * 1024L) {
+            Toast.makeText(this, "For safety, GitHub push is limited to 50 files and 8 MB total.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val loading = ProgressBar(this)
+        content.addView(loading)
+        Thread {
+            val response = githubRequest(token, "GET", "/user/repos?sort=updated&per_page=50")
+            runOnUiThread {
+                loading.visibility = View.GONE
+                if (response.first !in 200..299) {
+                    Toast.makeText(this, "Could not load repositories (HTTP ${response.first}).", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                try {
+                    val repos = org.json.JSONArray(response.second)
+                    val names = Array(repos.length()) { index -> repos.getJSONObject(index).optString("full_name") }
+                    if (names.isEmpty()) {
+                        Toast.makeText(this, "No repositories available for this token.", Toast.LENGTH_LONG).show()
+                        return@runOnUiThread
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("Choose destination repository")
+                        .setItems(names) { _, which ->
+                            val selected = repos.getJSONObject(which)
+                            val fullName = selected.optString("full_name")
+                            val branch = selected.optString("default_branch", "main")
+                            AlertDialog.Builder(this)
+                                .setTitle("Push $project?")
+                                .setMessage("Upload ${files.size} files to $fullName on branch $branch. Existing files with matching paths will be updated.")
+                                .setNegativeButton("Cancel", null)
+                                .setPositiveButton("Push") { _, _ ->
+                                    pushProjectFiles(token, project, fullName, branch, files)
+                                }
+                                .show()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } catch (error: Exception) {
+                    Toast.makeText(this, "Could not read repositories: ${error.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun pushProjectFiles(token: String, project: String, repository: String, branch: String, files: List<File>) {
+        val progress = ProgressBar(this)
+        content.addView(progress)
+        Thread {
+            var uploaded = 0
+            var failure: String? = null
+            for (file in files) {
+                try {
+                    val relative = file.relativeTo(projectDirectory(project)).invariantSeparatorsPath
+                    val encodedPath = relative.split("/").joinToString("/") {
+                        URLEncoder.encode(it, "UTF-8").replace("+", "%20")
+                    }
+                    val existing = githubRequest(
+                        token,
+                        "GET",
+                        "/repos/$repository/contents/$encodedPath?ref=${URLEncoder.encode(branch, "UTF-8")}"
+                    )
+                    val existingSha = if (existing.first == 200) {
+                        org.json.JSONObject(existing.second).optString("sha").takeIf { it.isNotBlank() }
+                    } else if (existing.first == 404) {
+                        null
+                    } else {
+                        throw IllegalStateException("Could not check $relative (HTTP ${existing.first})")
+                    }
+                    val payload = org.json.JSONObject()
+                        .put("message", "Update $relative from Sandeep App Builder")
+                        .put("content", Base64.encodeToString(file.readBytes(), Base64.NO_WRAP))
+                        .put("branch", branch)
+                    if (existingSha != null) payload.put("sha", existingSha)
+                    val result = githubRequest(
+                        token,
+                        "PUT",
+                        "/repos/$repository/contents/$encodedPath",
+                        payload.toString()
+                    )
+                    if (result.first !in 200..299) {
+                        throw IllegalStateException("GitHub rejected $relative (HTTP ${result.first})")
+                    }
+                    uploaded++
+                } catch (error: Exception) {
+                    failure = error.message ?: "Upload failed"
+                    break
+                }
+            }
+            runOnUiThread {
+                progress.visibility = View.GONE
+                if (failure == null) {
+                    Toast.makeText(this, "Uploaded $uploaded files to $repository.", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, "Uploaded $uploaded of ${files.size}. $failure", Toast.LENGTH_LONG).show()
+                }
+                showWorkspace(project)
+            }
+        }.start()
     }
 
     private fun loadGitHubRepositories() {
