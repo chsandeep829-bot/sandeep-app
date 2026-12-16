@@ -3,9 +3,6 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val appUrl = providers.environmentVariable("APP_URL")
-    .orElse("https://sandeep-app-builder.workers.dev")
-    .get()
 val signingStoreFile = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
 val signingStorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
 val signingKeyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
@@ -19,13 +16,8 @@ android {
         applicationId = "com.sandeep.appbuilder"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
-        buildConfigField("String", "APP_URL", "\"$appUrl\"")
-    }
-
-    buildFeatures {
-        buildConfig = true
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     signingConfigs {
