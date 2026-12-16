@@ -265,7 +265,7 @@ class MainActivity : Activity() {
                 val item = card()
                 item.addView(text(file.name, 16f, Color.WHITE, true))
                 addSpace(5)
-                item.addView(text("\${file.length()} bytes", 12f, muted))
+                item.addView(text("${file.length()} bytes", 12f, muted))
                 addSpace(8)
                 item.addView(button("Open and edit") { openFile(project, file) })
                 content.addView(item)
@@ -278,7 +278,7 @@ class MainActivity : Activity() {
 
     private fun openFile(project: String, file: File) {
         activeFile = file
-        setPage(file.name, "Editing \${project}/\${file.name}")
+        setPage(file.name, "Editing ${project}/${file.name}")
         val editor = EditText(this).apply {
             setText(file.readText())
             setTextColor(Color.WHITE)
@@ -295,9 +295,9 @@ class MainActivity : Activity() {
         content.addView(button("Save file") {
             try {
                 file.writeText(editor.text.toString())
-                Toast.makeText(this, "Saved \${file.name}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Saved ${file.name}", Toast.LENGTH_SHORT).show()
             } catch (error: Exception) {
-                Toast.makeText(this, "Could not save file: \${error.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Could not save file: ${error.message}", Toast.LENGTH_LONG).show()
             }
         })
         addSpace(8)
