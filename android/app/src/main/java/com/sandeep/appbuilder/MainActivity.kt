@@ -312,6 +312,9 @@ class MainActivity : Activity() {
         content.addView(button("Back to projects") { showProjects() })
     }
 
+    private fun folderPreviewBase(project: String): String =
+        "file://" + projectDirectory(project).absolutePath.trimEnd('/') + "/"
+
     private fun showPreview(project: String) {
         val html = File(projectDirectory(project), "index.html")
         if (!html.exists()) {
@@ -322,10 +325,11 @@ class MainActivity : Activity() {
         val web = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = false
+            settings.allowFileAccess = true
             webViewClient = WebViewClient()
             setBackgroundColor(Color.WHITE)
             loadDataWithBaseURL(
-                "https://local-project.invalid/",
+                folderPreviewBase(project),
                 html.readText(),
                 "text/html",
                 "UTF-8",
