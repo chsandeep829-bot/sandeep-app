@@ -43,6 +43,7 @@ class MainActivity : Activity() {
         }
         root.addView(nav, LinearLayout.LayoutParams(-1, dp(64)))
         setContentView(root)
+        projects.addAll(getPreferences(Context.MODE_PRIVATE).getStringSet("projects", emptySet()) ?: emptySet())
         showHome()
     }
 
@@ -192,6 +193,7 @@ class MainActivity : Activity() {
                 name.error = "Enter a project name"
             } else {
                 projects.add(value)
+                getPreferences(Context.MODE_PRIVATE).edit().putStringSet("projects", projects.toSet()).apply()
                 showProjects()
                 Toast.makeText(this, "Project added on this device.", Toast.LENGTH_SHORT).show()
             }
@@ -208,6 +210,7 @@ class MainActivity : Activity() {
                 addSpace(8)
                 c.addView(button("Remove project") {
                     projects.removeAt(index)
+                    getPreferences(Context.MODE_PRIVATE).edit().putStringSet("projects", projects.toSet()).apply()
                     showProjects()
                 })
                 content.addView(c)
