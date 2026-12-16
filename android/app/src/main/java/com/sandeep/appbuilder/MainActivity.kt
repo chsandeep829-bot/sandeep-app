@@ -275,7 +275,7 @@ class MainActivity : Activity() {
         setPage(project, "Files stored privately on this device.")
         val folder = projectDirectory(project)
         val filename = EditText(this).apply {
-            hint = "New file name, e.g. index.html"
+            hint = "New file path, e.g. src/main.js"
             setHintTextColor(muted)
             setTextColor(Color.WHITE)
             setSingleLine(true)
@@ -286,12 +286,18 @@ class MainActivity : Activity() {
         addSpace(8)
         content.addView(button("Create file") {
             val name = filename.text.toString().trim()
-            if (name.isBlank() || name.contains("/") || name.contains("\\\\") || name == "." || name == "..") {
-                filename.error = "Enter a valid file name"
+            val relative = name.replace("\\\\", "/")
+            val parts = relative.split("/")
+            val target = File(folder, relative).canonicalFile
+            val rootPath = folder.canonicalPath + File.separator
+            if (relative.isBlank() || relative.startsWith("/") || parts.any { it.isBlank() || it == "." || it == ".." } || !target.path.startsWith(rootPath)) {
+                filename.error = "Enter a safe relative path, e.g. src/main.js"
+            } else if (target.exists()) {
+                filename.error = "That file or folder already exists"
             } else {
-                val target = File(folder, name)
-                if (target.exists()) filename.error = "That file already exists"
-                else { target.writeText(""); showWorkspace(project) }
+                target.parentFile?.mkdirs()
+                target.writeText("")
+                showWorkspace(project)
             }
         })
         addSpace(8)
@@ -334,13 +340,14 @@ class MainActivity : Activity() {
         addSpace(16)
         content.addView(text("PROJECT FILES", 12f, muted, true))
         addSpace(8)
-        val files = folder.listFiles()?.filter { it.isFile }?.sortedBy { it.name } ?: emptyList()
+        val files = folder.walkTopDown().filter { it.isFile }.sortedBy { it.relativeTo(folder).invariantSeparatorsPath }.toList()
         if (files.isEmpty()) {
             content.addView(text("No files yet. Create your first file above.", 14f, muted))
         } else {
             files.forEach { file ->
                 val item = card()
-                item.addView(text(file.name, 16f, Color.WHITE, true))
+                val relativePath = file.relativeTo(folder).invariantSeparatorsPath
+                item.addView(text(relativePath, 16f, Color.WHITE, true))
                 addSpace(5)
                 item.addView(text("${file.length()} bytes", 12f, muted))
                 addSpace(8)
