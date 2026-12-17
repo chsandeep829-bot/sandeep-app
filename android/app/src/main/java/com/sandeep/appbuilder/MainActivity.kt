@@ -145,52 +145,154 @@ class MainActivity : Activity() {
     }
 
     private fun showHome() {
-        setPage("Build something great", "Your AI-powered workspace by Sandeep Developments.")
-        val hero = card()
-        val brand = LinearLayout(this).apply {
+        setPage("Home", "Your creative workspace, powered by Sandeep AI.")
+        val connected = readGatewayKey() != null
+        fun gap(parent: LinearLayout, height: Int) {
+            parent.addView(View(this), LinearLayout.LayoutParams(1, dp(height)))
+        }
+        fun tile(icon: String, title: String, subtitle: String, action: () -> Unit): LinearLayout {
+            val item = card().apply {
+                background = rounded(Color.rgb(27, 29, 40), 18)
+                setOnClickListener { action() }
+                isClickable = true
+                isFocusable = true
+            }
+            item.addView(text(icon, 22f, accent, true))
+            gap(item, 9)
+            item.addView(text(title, 14f, Color.WHITE, true))
+            gap(item, 4)
+            item.addView(text(subtitle, 11f, muted))
+            return item
+        }
+        val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val logo = ImageView(this).apply {
             setImageResource(R.drawable.ic_launcher_foreground)
-            background = rounded(Color.rgb(36, 32, 51), 14)
+            background = rounded(Color.rgb(39, 34, 57), 15)
             setPadding(dp(5), dp(5), dp(5), dp(5))
-            contentDescription = "Sandeep App Builder logo"
+            contentDescription = "Sandeep App Builder"
         }
-        brand.addView(logo, LinearLayout.LayoutParams(dp(48), dp(48)))
-        val brandText = LinearLayout(this).apply {
+        top.addView(logo, LinearLayout.LayoutParams(dp(46), dp(46)))
+        val brand = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, 0, 0)
-            addView(text("SANDEEP", 13f, Color.WHITE, true))
+            setPadding(dp(11), 0, 0, 0)
+            addView(text("SANDEEP", 12f, Color.WHITE, true))
             addView(text("APP BUILDER", 11f, accent, true))
         }
-        brand.addView(brandText)
-        hero.addView(brand)
-        addSpace(14)
-        hero.addView(text("Turn ideas into apps and websites.", 22f, Color.WHITE, true))
-        addSpace(8)
-        hero.addView(text("Describe your idea, organize your files, and manage your projects from one native Android workspace.", 14f, muted))
-        addSpace(16)
-        hero.addView(button("Start a conversation") { showChat() })
-        content.addView(hero)
-        addSpace(18)
-        content.addView(text("WORKSPACE", 12f, muted, true))
-        addSpace(10)
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("AI CHAT" to "Create with AI", "PROJECTS" to "${projects.size} saved locally").forEach { pair ->
-            val c = card()
-            c.addView(text(pair.first, 11f, accent, true))
-            addSpace(6)
-            c.addView(text(pair.second, 16f, Color.WHITE, true))
-            grid.addView(c, LinearLayout.LayoutParams(0, dp(100), 1f).apply { marginEnd = dp(8) })
+        top.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        val status = text(if (connected) "● AI CONNECTED" else "● CONNECT AI", 10f,
+            if (connected) Color.rgb(104, 220, 160) else Color.rgb(255, 190, 95), true)
+        status.setPadding(dp(10), dp(8), dp(10), dp(8))
+        status.background = rounded(Color.rgb(31, 34, 45), 30)
+        status.setOnClickListener { if (!connected) showSettings() }
+        top.addView(status)
+        content.addView(top)
+
+        gap(content, 28)
+        content.addView(text("YOUR IDEAS.", 12f, accent, true))
+        gap(content, 5)
+        content.addView(text("Built with AI.", 31f, Color.WHITE, true))
+        gap(content, 7)
+        content.addView(text("Describe it. Let Sandeep AI create the first version.", 14f, muted))
+
+        gap(content, 20)
+        val composer = card().apply {
+            background = rounded(Color.rgb(27, 29, 41), 22)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
         }
+        composer.addView(text("✦  WHAT DO YOU WANT TO BUILD?", 11f, Color.WHITE, true))
+        gap(composer, 12)
+        val idea = EditText(this).apply {
+            hint = "A modern portfolio, a shop, a business website…"
+            setHintTextColor(Color.rgb(126, 131, 151))
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            minLines = 3
+            maxLines = 5
+            gravity = Gravity.TOP
+            setPadding(dp(13), dp(13), dp(13), dp(13))
+            background = rounded(Color.rgb(18, 20, 29), 14)
+        }
+        composer.addView(idea, LinearLayout.LayoutParams(-1, dp(112)))
+        gap(composer, 12)
+        composer.addView(button("✦  Build with Sandeep AI") {
+            showAIGenerateDialog(idea.text.toString().trim())
+        }, LinearLayout.LayoutParams(-1, -2))
+        gap(composer, 8)
+        composer.addView(text("Creates a local HTML, CSS and JavaScript project you can preview and edit.", 11f, muted))
+        content.addView(composer)
+
+        gap(content, 24)
+        content.addView(text("START WITH A TEMPLATE", 12f, muted, true))
+        gap(content, 10)
+        val templates = listOf(
+            "🌐  Business website" to "Create a professional business website with home, about, services and contact sections.",
+            "✦  Personal portfolio" to "Create a polished personal portfolio with an introduction, skills, projects and contact section.",
+            "🛍  Online storefront" to "Create a responsive storefront UI with product cards, categories, search and a shopping cart demo.",
+            "📊  Admin dashboard" to "Create a modern responsive admin dashboard UI with summary cards, charts and a sidebar."
+        )
+        templates.forEach { (label, brief) ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(13), dp(14), dp(13))
+                background = rounded(Color.rgb(25, 27, 37), 15)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { showAIGenerateDialog(brief) }
+            }
+            item.addView(text(label, 13f, Color.WHITE, true), LinearLayout.LayoutParams(0, -2, 1f))
+            item.addView(text("›", 22f, accent, true))
+            content.addView(item)
+            gap(content, 8)
+        }
+
+        gap(content, 16)
+        val section = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        section.addView(text("YOUR WORKSPACE", 12f, muted, true), LinearLayout.LayoutParams(0, -2, 1f))
+        val viewAll = text("View all", 12f, accent, true)
+        viewAll.setOnClickListener { showProjects() }
+        section.addView(viewAll)
+        content.addView(section)
+        gap(content, 10)
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        grid.addView(tile("✦", "AI builder", "Create a new project") { showChat() },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(7) })
+        grid.addView(tile("▦", "My projects", "${projects.size} saved locally") { showProjects() },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(7) })
         content.addView(grid)
-        addSpace(18)
-        val note = card()
-        note.addView(text("Native Android app", 16f, Color.WHITE, true))
-        addSpace(6)
-        note.addView(text("This app no longer loads the placeholder Workers URL. AI generation, cloud project execution, GitHub sync and live preview will be enabled as their secure backend services are connected.", 13f, muted))
-        content.addView(note)
+
+        if (projects.isNotEmpty()) {
+            gap(content, 22)
+            content.addView(text("RECENT PROJECTS", 12f, muted, true))
+            gap(content, 10)
+            projects.takeLast(3).asReversed().forEach { project ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(13), dp(12), dp(13), dp(12))
+                    background = rounded(Color.rgb(25, 27, 37), 14)
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { showWorkspace(project) }
+                }
+                row.addView(text("▣", 19f, accent, true))
+                row.addView(text(project, 13f, Color.WHITE, true),
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(11) })
+                row.addView(text("›", 21f, muted, true))
+                content.addView(row)
+                gap(content, 7)
+            }
+        }
+        gap(content, 18)
+        val footer = text("Made for creators  •  Sandeep Developments", 11f, muted)
+        footer.gravity = Gravity.CENTER
+        content.addView(footer)
     }
 
     private fun showChat() {
@@ -379,7 +481,7 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun showAIGenerateDialog() {
+    private fun showAIGenerateDialog(initialBrief: String = "") {
         if (readGatewayKey() == null) {
             Toast.makeText(this, "Connect Sandeep AI Gateway in Settings first.", Toast.LENGTH_LONG).show()
             showSettings()
@@ -394,6 +496,7 @@ class MainActivity : Activity() {
         }
         val requirements = EditText(this).apply {
             hint = "Describe the website, pages, sections, style and features…"
+            if (initialBrief.isNotBlank()) setText(initialBrief)
             setTextColor(Color.WHITE)
             setHintTextColor(muted)
             minLines = 4
