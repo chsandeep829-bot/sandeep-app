@@ -122,25 +122,35 @@ class MainActivity : Activity() {
 
     private fun drawNav(active: String) {
         nav.removeAllViews()
-        listOf("Home", "Chat", "Projects", "Settings").forEach { item ->
+        listOf("Home", "Build", "Projects", "Settings").forEach { item ->
+            val symbol = when (item) {
+                "Home" -> "⌂"
+                "Build" -> "✦"
+                "Projects" -> "▦"
+                else -> "⚙"
+            }
             val v = TextView(this).apply {
-                text = item
+                text = "$symbol\n$item"
                 gravity = Gravity.CENTER
-                textSize = 12f
+                textSize = 11f
                 typeface = Typeface.DEFAULT_BOLD
+                setLineSpacing(dp(1).toFloat(), 1f)
                 setTextColor(if (item == active) Color.WHITE else muted)
-                setPadding(dp(8), dp(12), dp(8), dp(12))
-                if (item == active) background = rounded(accent, 12)
+                setPadding(dp(7), dp(5), dp(7), dp(5))
+                if (item == active) background = rounded(Color.rgb(65, 53, 105), 14)
                 setOnClickListener {
                     when (item) {
                         "Home" -> showHome()
-                        "Chat" -> showChat()
+                        "Build" -> showChat()
                         "Projects" -> showProjects()
                         else -> showSettings()
                     }
                 }
             }
-            nav.addView(v, LinearLayout.LayoutParams(0, -1, 1f))
+            nav.addView(v, LinearLayout.LayoutParams(0, -1, 1f).apply {
+                marginStart = dp(3)
+                marginEnd = dp(3)
+            })
         }
     }
 
@@ -296,7 +306,7 @@ class MainActivity : Activity() {
     }
 
     private fun showChat() {
-        setPage("AI workspace", "Chat with your Sandeep AI Gateway account.")
+        setPage("Build", "Your AI-powered creation space. Chat, plan and generate.")
         val info = card()
         info.addView(text("Sandeep AI Gateway", 16f, Color.WHITE, true))
         addSpace(7)
