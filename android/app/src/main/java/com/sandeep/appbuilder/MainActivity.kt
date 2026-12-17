@@ -238,6 +238,122 @@ class MainActivity : Activity() {
         content.addView(button("Generate a website project with AI") { showAIGenerateDialog() })
     }
 
+    private fun showAIProjectEditDialog(project: String) {
+        if (readGatewayKey() == null) {
+            Toast.makeText(this, "Connect Sandeep AI Gateway in Settings first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val request = EditText(this).apply {
+            hint = "Describe the changes you want, e.g. add a responsive contact section and improve the navigation…"
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
+            minLines = 4
+            gravity = Gravity.TOP
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(panel)
+        }
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(request, LinearLayout.LayoutParams(-1, dp(130)))
+            addView(text("Sandeep AI reads the project's text files and applies returned file updates locally. It does not run shell commands or install packages.", 12f, muted))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Edit project with AI")
+            .setView(wrapper)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Apply changes", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val brief = request.text.toString().trim()
+                        if (brief.length < 8) {
+                            request.error = "Describe the changes"
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        applyAIProjectEdit(project, brief)
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun applyAIProjectEdit(project: String, brief: String) {
+        val apiKey = readGatewayKey() ?: return
+        val root = projectDirectory(project)
+        val allowed = setOf("html", "css", "js", "json", "md", "txt", "svg", "xml", "yml", "yaml", "toml")
+        val sourceFiles = root.walkTopDown().filter { file ->
+            file.isFile && file.extension.lowercase() in allowed &&
+                !file.relativeTo(root).invariantSeparatorsPath.split("/").any { it.startsWith(".") }
+        }.toList()
+        if (sourceFiles.isEmpty()) {
+            Toast.makeText(this, "Create or generate some text source files first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (sourceFiles.size > 30 || sourceFiles.any { it.length() > 120L * 1024L } ||
+            sourceFiles.sumOf { it.length() } > 700L * 1024L) {
+            Toast.makeText(this, "AI editing is limited to 30 text files and 700 KB of project context.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val context = org.json.JSONArray()
+        sourceFiles.forEach { file ->
+            context.put(org.json.JSONObject()
+                .put("path", file.relativeTo(root).invariantSeparatorsPath)
+                .put("content", file.readText()))
+        }
+        val status = text("Sandeep AI is reviewing the project…", 13f, muted)
+        val progress = ProgressBar(this)
+        content.addView(status)
+        content.addView(progress)
+        Thread {
+            var failure: String? = null
+            var changed = 0
+            try {
+                val system = """You are Sandeep AI, a careful senior software developer. The user wants edits to an existing project. Review the supplied files and implement the requested changes. Return ONLY valid JSON in this exact shape: {"files":[{"path":"relative/path.ext","content":"complete replacement file contents"}]}. Include only files that need to be created or updated. Preserve unrelated existing behavior. Do not return markdown, explanations, shell commands, package installation instructions, binaries, secrets, ../ paths, absolute paths, or hidden files. Allowed extensions: html, css, js, json, md, txt, svg, xml, yml, yaml, toml. Limit to 30 files, 120 KB per file and 2 MB total. Ensure referenced local assets and file paths are consistent."""
+                val prompt = "PROJECT FILES:\n$context\n\nUSER REQUEST:\n$brief"
+                val result = gatewayCompletion(apiKey, system, prompt)
+                if (result.first !in 200..299) throw IllegalStateException("Gateway request failed (HTTP ${result.first}): ${result.second}")
+                val raw = result.second.trim()
+                    .removePrefix("```json").removePrefix("```")
+                    .removeSuffix("```").trim()
+                val returned = org.json.JSONObject(raw).getJSONArray("files")
+                require(returned.length() in 1..30) { "AI returned an invalid number of file changes." }
+                var total = 0L
+                for (i in 0 until returned.length()) {
+                    val item = returned.getJSONObject(i)
+                    val relative = item.getString("path").replace('\\', '/')
+                    val parts = relative.split("/")
+                    val target = File(root, relative).canonicalFile
+                    require(relative.isNotBlank() && !relative.startsWith("/") &&
+                        parts.none { it.isBlank() || it == "." || it == ".." || it.startsWith(".") } &&
+                        target.path.startsWith(root.canonicalPath + File.separator)) { "AI returned an unsafe file path." }
+                    require(relative.substringAfterLast(".", "").lowercase() in allowed) { "AI returned an unsupported file type." }
+                    val body = item.getString("content")
+                    val bytes = body.toByteArray(Charsets.UTF_8).size
+                    require(bytes <= 120 * 1024) { "An AI-generated file exceeded 120 KB." }
+                    total += bytes
+                    require(total <= 2L * 1024L * 1024L) { "AI changes exceeded 2 MB total." }
+                    target.parentFile?.mkdirs()
+                    target.writeText(body)
+                    changed++
+                }
+            } catch (error: Exception) {
+                failure = error.message ?: "AI editing failed"
+            }
+            runOnUiThread {
+                progress.visibility = View.GONE
+                status.text = failure ?: "Applied $changed AI file updates."
+                if (failure == null) {
+                    Toast.makeText(this, "AI updated $changed project files.", Toast.LENGTH_LONG).show()
+                    showWorkspace(project)
+                } else {
+                    Toast.makeText(this, "AI edit failed: $failure", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
     private fun showAIGenerateDialog() {
         if (readGatewayKey() == null) {
             Toast.makeText(this, "Connect Sandeep AI Gateway in Settings first.", Toast.LENGTH_LONG).show()
@@ -528,6 +644,10 @@ class MainActivity : Activity() {
         addSpace(8)
         content.addView(button("Choose starter template") { showTemplatePicker(project) })
         addSpace(8)
+        if (readGatewayKey() != null) {
+            content.addView(button("Ask AI to edit this project") { showAIProjectEditDialog(project) })
+            addSpace(8)
+        }
         content.addView(button("Preview website") { showPreview(project) })
         addSpace(8)
         content.addView(button("Export project ZIP") { exportProject(project) })
