@@ -1278,6 +1278,147 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
         }
     }
 
+    private fun importGitHubRepository(fullName: String, branch: String) {
+        val token = readGitHubToken() ?: run {
+            Toast.makeText(this, "Connect GitHub first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val defaultName = fullName.substringAfter("/").replace(Regex("[^A-Za-z0-9._-]"), "-").take(55)
+        val nameInput = EditText(this).apply {
+            setText(defaultName)
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(panel)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Import $fullName")
+            .setMessage("Download the selected repository branch and copy its files into a new local project.")
+            .setView(nameInput)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Import", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val projectName = nameInput.text.toString().trim()
+                        if (projectName.isBlank() || projectName.contains("/") || projectName.contains("\\")) {
+                            nameInput.error = "Enter a valid project name"
+                            return@setOnClickListener
+                        }
+                        if (projects.any { it.equals(projectName, ignoreCase = true) }) {
+                            nameInput.error = "A project with this name already exists"
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        val progress = ProgressBar(this)
+                        content.addView(progress)
+                        Thread {
+                            var importedCount = 0
+                            var totalBytes = 0L
+                            var failure: String? = null
+                            val root = projectDirectory(projectName).canonicalFile
+                            try {
+                                val encodedBranch = java.net.URLEncoder.encode(branch, "UTF-8").replace("+", "%20")
+                                val url = URL("https://api.github.com/repos/$fullName/zipball/$encodedBranch")
+                                val connection = url.openConnection() as HttpURLConnection
+                                connection.instanceFollowRedirects = true
+                                connection.connectTimeout = 20000
+                                connection.readTimeout = 90000
+                                connection.setRequestProperty("Authorization", "Bearer $token")
+                                connection.setRequestProperty("Accept", "application/vnd.github+json")
+                                connection.setRequestProperty("User-Agent", "Sandeep-App-Builder-Android")
+                                try {
+                                    val code = connection.responseCode
+                                    if (code !in 200..299) {
+                                        val detail = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                                        throw IllegalStateException("GitHub download failed (HTTP $code): " +
+                                            (try { org.json.JSONObject(detail).optString("message") } catch (_: Exception) { "check repository access" }))
+                                    }
+                                    connection.inputStream.use { raw ->
+                                        ZipInputStream(raw).use { zip ->
+                                            var entry = zip.nextEntry
+                                            while (entry != null) {
+                                                val rawPath = entry.name.replace('\\', '/')
+                                                val parts = rawPath.split("/")
+                                                val relative = if (parts.size > 1) parts.drop(1).joinToString("/") else ""
+                                                if (relative.isNotBlank()) {
+                                                    val target = File(root, relative).canonicalFile
+                                                    if (!target.path.startsWith(root.path + File.separator)) {
+                                                        throw SecurityException("Repository archive contains an unsafe path")
+                                                    }
+                                                    if (entry.isDirectory) {
+                                                        target.mkdirs()
+                                                    } else {
+                                                        val pathParts = relative.split("/")
+                                                        if (pathParts.any { it.startsWith(".") } ||
+                                                            !(relative.endsWith(".html", true) || relative.endsWith(".css", true) ||
+                                                              relative.endsWith(".js", true) || relative.endsWith(".json", true) ||
+                                                              relative.endsWith(".md", true) || relative.endsWith(".txt", true) ||
+                                                              relative.endsWith(".svg", true) || relative.endsWith(".png", true) ||
+                                                              relative.endsWith(".jpg", true) || relative.endsWith(".jpeg", true) ||
+                                                              relative.endsWith(".webp", true) || relative.endsWith(".gif", true) ||
+                                                              relative.endsWith(".ico", true) || relative.endsWith(".xml", true) ||
+                                                              relative.endsWith(".yml", true) || relative.endsWith(".yaml", true) ||
+                                                              relative.endsWith(".toml", true) || relative.endsWith(".gradle", true) ||
+                                                              relative.endsWith(".properties", true) || relative.endsWith(".kt", true) ||
+                                                              relative.endsWith(".java", true) || relative.endsWith(".py", true) ||
+                                                              relative.endsWith(".sql", true) || relative.endsWith(".sh", true) ||
+                                                              relative.endsWith(".c", true) || relative.endsWith(".h", true) ||
+                                                              relative.endsWith(".cpp", true) || relative.endsWith(".go", true) ||
+                                                              relative.endsWith(".rs", true) || relative.endsWith(".lock", true))) {
+                                                            // Skip hidden files and unsupported/binary archive entries.
+                                                        } else {
+                                                            importedCount++
+                                                            if (importedCount > 500) throw IllegalArgumentException("Repository has more than 500 importable files")
+                                                            target.parentFile?.mkdirs()
+                                                            var entryBytes = 0L
+                                                            target.outputStream().buffered().use { output ->
+                                                                val buffer = ByteArray(8192)
+                                                                while (true) {
+                                                                    val count = zip.read(buffer)
+                                                                    if (count <= 0) break
+                                                                    entryBytes += count
+                                                                    totalBytes += count
+                                                                    if (entryBytes > 5L * 1024L * 1024L || totalBytes > 25L * 1024L * 1024L) {
+                                                                        throw IllegalArgumentException("Repository import limit is 5 MB per file and 25 MB total")
+                                                                    }
+                                                                    output.write(buffer, 0, count)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                zip.closeEntry()
+                                                entry = zip.nextEntry
+                                            }
+                                        }
+                                    }
+                                } finally {
+                                    connection.disconnect()
+                                }
+                                if (importedCount == 0) throw IllegalArgumentException("No supported source files were found")
+                                projects.add(projectName)
+                                getPreferences(Context.MODE_PRIVATE).edit().putStringSet("projects", projects.toSet()).apply()
+                            } catch (error: Exception) {
+                                root.deleteRecursively()
+                                failure = error.message ?: "Import failed"
+                            }
+                            runOnUiThread {
+                                progress.visibility = View.GONE
+                                if (failure == null) {
+                                    Toast.makeText(this, "Imported $importedCount files from $fullName.", Toast.LENGTH_LONG).show()
+                                    showWorkspace(projectName)
+                                } else {
+                                    Toast.makeText(this, "GitHub import failed: $failure", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }.start()
+                    }
+                }
+                dialog.show()
+            }
+    }
+
     private fun showCreateRepositoryDialog() {
         if (readGitHubToken() == null) {
             Toast.makeText(this, "Connect GitHub first.", Toast.LENGTH_LONG).show()
@@ -1575,6 +1716,13 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
                         addSpace(8)
                         item.addView(button("Open on GitHub") {
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(repo.optString("html_url"))))
+                        })
+                        addSpace(6)
+                        item.addView(button("Import repository to this device") {
+                            importGitHubRepository(
+                                repo.optString("full_name"),
+                                repo.optString("default_branch", "main")
+                            )
                         })
                         content.addView(item)
                         addSpace(8)
