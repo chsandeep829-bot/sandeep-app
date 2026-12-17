@@ -3,6 +3,9 @@ import { BaseProvider, getOpenAILikeModel } from '~/lib/modules/llm/base-provide
 import { PROVIDER_METADATA } from '~/lib/modules/llm/provider-metadata';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import type { IProviderSetting } from '~/types/model';
+import { createScopedLogger } from '~/utils/logger';
+
+const logger = createScopedLogger('OpenAILikeProvider');
 export default class OpenAILikeProvider extends BaseProvider {
   constructor() {
     super(PROVIDER_METADATA.OpenAILike);
