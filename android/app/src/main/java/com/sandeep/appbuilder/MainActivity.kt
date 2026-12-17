@@ -445,8 +445,8 @@ class MainActivity : Activity() {
         content.addView(status)
         content.addView(loading)
         Thread {
-            val system = """You are Sandeep AI, a senior frontend developer. Create a polished, responsive static website using only HTML, CSS and browser JavaScript. Return ONLY valid JSON with this exact shape: {"files":[{"path":"index.html","content":"..."}]}. Include index.html, style.css and script.js, plus optional local assets only if they are text SVG files. Keep paths relative, do not use ../, absolute paths, hidden files, package managers, shell commands, backend services, external API secrets or remote scripts. Use accessible semantic HTML, mobile responsive CSS and working client-side interactions. Do not include markdown fences or explanations. Keep each file under 120 KB and total response concise."""
-            val result = gatewayCompletion(apiKey, system, brief)
+            val system = """You are Sandeep AI, a senior frontend developer. Create a complete, polished, responsive static website using only HTML, CSS and browser JavaScript. The response MUST be one valid JSON object matching exactly {"files":[{"path":"index.html","content":"complete source code"}]}. Include complete index.html, style.css and script.js files. JSON string values must escape every quotation mark, backslash and line break correctly. Never omit HTML tag names or attributes; write complete source code. Do not truncate any file. Keep each file concise and below 20 KB. Keep paths relative; no ../, absolute paths, hidden files, package managers, shell commands, backend services, external API secrets or remote scripts. Use accessible semantic HTML, responsive CSS and working client-side interactions. Return JSON only, without markdown fences or explanations."""
+            val result = gatewayCompletion(apiKey, system, brief, jsonObject = true)
             var created = false
             var message = result.second
             if (result.first in 200..299) {
@@ -454,7 +454,9 @@ class MainActivity : Activity() {
                     val raw = result.second.trim()
                         .removePrefix("```json").removePrefix("```")
                         .removeSuffix("```").trim()
-                    val files = org.json.JSONObject(raw).getJSONArray("files")
+                    val parsed = org.json.JSONTokener(raw).nextValue()
+                    require(parsed is org.json.JSONObject) { "AI response must be a JSON object. Please retry project generation." }
+                    val files = parsed.getJSONArray("files")
                     require(files.length() in 1..30) { "AI must return between 1 and 30 files." }
                     val base = projectDirectory(project)
                     var total = 0L
@@ -485,7 +487,11 @@ class MainActivity : Activity() {
                     message = "Created ${written.size} files."
                 } catch (error: Exception) {
                     projectDirectory(project).deleteRecursively()
-                    message = "Could not create project: ${error.message}"
+                    message = if (error is org.json.JSONException) {
+                        "Could not create project: Sandeep AI returned incomplete or invalid JSON. Please tap Generate again; the project was not saved."
+                    } else {
+                        "Could not create project: " + (error.message ?: "Unknown error")
+                    }
                 }
             }
             runOnUiThread {
@@ -531,7 +537,7 @@ class MainActivity : Activity() {
     private fun gatewayChat(apiKey: String, message: String): Pair<Int, String> =
         gatewayCompletion(apiKey, "You are Sandeep AI, a helpful coding and app-building assistant.", message)
 
-    private fun gatewayCompletion(apiKey: String, system: String, message: String): Pair<Int, String> {
+    private fun gatewayCompletion(apiKey: String, system: String, message: String, jsonObject: Boolean = false): Pair<Int, String> {
         val connection = URL("https://sandeep-ai-gateway.fancy-sunset-3893.workers.dev/v1/chat/completions")
             .openConnection() as HttpURLConnection
         return try {
@@ -546,6 +552,9 @@ class MainActivity : Activity() {
                 .put(org.json.JSONObject().put("role", "system").put("content", system))
                 .put(org.json.JSONObject().put("role", "user").put("content", message))
             val payload = org.json.JSONObject().put("model", "auto").put("stream", false).put("messages", messages)
+            if (jsonObject) {
+                payload.put("response_format", org.json.JSONObject().put("type", "json_object"))
+            }
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
