@@ -1281,7 +1281,8 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
                 val result = org.json.JSONObject(deployed.second).optJSONObject("result")
                 val url = result?.optString("url")?.takeIf { it.isNotBlank() }
                     ?: result?.optString("alias")?.takeIf { it.isNotBlank() }
-                resultMessage = "Cloudflare Pages deployment created" + if (url != null) ": https://$url" else "."
+                val deploymentUrl = url?.let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
+                resultMessage = "Cloudflare Pages deployment created" + if (deploymentUrl != null) ": $deploymentUrl" else "."
                 success = true
             } catch (error: Exception) {
                 resultMessage = error.message ?: "Deployment failed."
@@ -1470,7 +1471,10 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
                                                         target.mkdirs()
                                                     } else {
                                                         val pathParts = relative.split("/")
-                                                        if (pathParts.any { it.startsWith(".") } ||
+                                                        if (pathParts.any { part ->
+                                                                part == ".git" || part == ".DS_Store" ||
+                                                                    (part.startsWith(".env") && part !in setOf(".env.example", ".env.sample", ".env.template"))
+                                                            } ||
                                                             !(relative.endsWith(".html", true) || relative.endsWith(".css", true) ||
                                                               relative.endsWith(".js", true) || relative.endsWith(".json", true) ||
                                                               relative.endsWith(".md", true) || relative.endsWith(".txt", true) ||
