@@ -979,7 +979,9 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
         addSpace(16)
         c.addView(text(if (readGatewayKey() == null) "AI service: Not connected" else "AI service: Gateway key saved securely", 14f, if (readGatewayKey() == null) Color.rgb(255, 190, 100) else Color.rgb(110, 210, 150), true))
         addSpace(8)
-        c.addView(button(if (readGatewayKey() == null) "Connect Sandeep AI Gateway" else "Update Gateway API key") { showGatewayKeyDialog() })
+        c.addView(button("Sign in / create Sandeep AI Gateway account") { showFirebaseGatewaySignInDialog() })
+        addSpace(8)
+        c.addView(button(if (readGatewayKey() == null) "Use an existing Gateway API key" else "Update Gateway API key manually") { showGatewayKeyDialog() })
         addSpace(8)
         if (readGatewayKey() != null) {
             c.addView(button("Disconnect Sandeep AI Gateway") {
@@ -1315,6 +1317,200 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
             "Cloudflare API error (HTTP $statusCode): ${first?.takeIf { it.isNotBlank() } ?: "request rejected"}"
         } catch (_: Exception) {
             "Cloudflare API error (HTTP $statusCode)."
+        }
+    }
+
+    // Firebase Web API key is a public client identifier, not a server secret.
+    // Firebase ID tokens are verified by the Gateway before API keys are issued.
+    private val firebaseWebApiKey = "AIzaSyDsAwUplm90XLCh-n60XXF1Dz37w8akcYU"
+    private val firebaseProjectId = "studio-3607214974-ad41a"
+
+    private fun showFirebaseGatewaySignInDialog() {
+        val email = EditText(this).apply {
+            hint = "Email address"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(panel)
+        }
+        val password = EditText(this).apply {
+            hint = "Password"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(panel)
+        }
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(email)
+            addView(password, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            addView(text("Sign in with your Gateway dashboard account, or create an account. Your password is used only for this sign-in request and is not saved. The app receives its own revocable Gateway API key.", 12f, muted))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Sandeep AI Gateway account")
+            .setView(wrapper)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Create account", null)
+            .setPositiveButton("Sign in", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        authenticateGatewayAccount(email.text.toString().trim(), password.text.toString(), false, dialog)
+                    }
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                        authenticateGatewayAccount(email.text.toString().trim(), password.text.toString(), true, dialog)
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun authenticateGatewayAccount(email: String, password: String, createAccount: Boolean, dialog: AlertDialog) {
+        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+            Toast.makeText(this, "Enter a valid email address.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (password.length < 6) {
+            Toast.makeText(this, "Password must contain at least 6 characters.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = false
+        Thread {
+            var failure: String? = null
+            try {
+                val endpoint = if (createAccount) "accounts:signUp" else "accounts:signInWithPassword"
+                val authPayload = org.json.JSONObject()
+                    .put("email", email)
+                    .put("password", password)
+                    .put("returnSecureToken", true)
+                val authResponse = firebaseRequest(endpoint, authPayload.toString())
+                if (authResponse.first !in 200..299) {
+                    val detail = try {
+                        org.json.JSONObject(authResponse.second).optJSONObject("error")?.optString("message")
+                    } catch (_: Exception) { null }
+                    throw IllegalStateException(firebaseAuthMessage(detail))
+                }
+                val authData = org.json.JSONObject(authResponse.second)
+                val idToken = authData.getString("idToken")
+                val refreshToken = authData.getString("refreshToken")
+                val existingKey = readGatewayKey()
+                if (existingKey == null) {
+                    val keyPayload = org.json.JSONObject().put("name", "Sandeep App Builder Android")
+                    val keyResponse = gatewayAccountRequest(idToken, "POST", "/api/keys", keyPayload.toString())
+                    if (keyResponse.first !in 200..299) {
+                        throw IllegalStateException("Signed in, but Gateway key creation failed (HTTP ${keyResponse.first}).")
+                    }
+                    val keyData = org.json.JSONObject(keyResponse.second)
+                    saveGatewayKey(keyData.getString("api_key"))
+                    getPreferences(Context.MODE_PRIVATE).edit()
+                        .putString("gateway_key_id", keyData.optString("id"))
+                        .apply()
+                }
+                saveFirebaseRefreshToken(refreshToken)
+                getPreferences(Context.MODE_PRIVATE).edit()
+                    .putString("gateway_account_email", email)
+                    .putString("gateway_firebase_uid", authData.optString("localId"))
+                    .apply()
+            } catch (error: Exception) {
+                failure = error.message ?: "Gateway sign-in failed."
+            }
+            runOnUiThread {
+                if (failure == null) {
+                    dialog.dismiss()
+                    showSettings()
+                    Toast.makeText(this, if (createAccount) "Gateway account created and connected." else "Gateway account connected.", Toast.LENGTH_LONG).show()
+                } else {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = true
+                    Toast.makeText(this, failure, Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun firebaseAuthMessage(message: String?): String {
+        return when (message) {
+            "EMAIL_EXISTS" -> "This email already has an account. Choose Sign in."
+            "EMAIL_NOT_FOUND", "INVALID_LOGIN_CREDENTIALS", "INVALID_PASSWORD" -> "Email or password is incorrect."
+            "WEAK_PASSWORD : Password should be at least 6 characters" -> "Choose a password with at least 6 characters."
+            "USER_DISABLED" -> "This account is disabled."
+            "TOO_MANY_ATTEMPTS_TRY_LATER" -> "Too many attempts. Try again later."
+            else -> message?.replace("_", " ") ?: "Firebase authentication failed."
+        }
+    }
+
+    private fun firebaseRequest(endpoint: String, body: String): Pair<Int, String> {
+        val connection = URL("https://identitytoolkit.googleapis.com/v1/$endpoint?key=$firebaseWebApiKey")
+            .openConnection() as HttpURLConnection
+        return try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 20000
+            connection.readTimeout = 30000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            code to (stream?.bufferedReader()?.use { it.readText() }.orEmpty())
+        } catch (error: Exception) {
+            -1 to (error.message ?: "Network error")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun gatewayAccountRequest(idToken: String, method: String, path: String, body: String? = null): Pair<Int, String> {
+        val connection = URL("https://sandeep-ai-gateway.fancy-sunset-3893.workers.dev$path")
+            .openConnection() as HttpURLConnection
+        return try {
+            connection.requestMethod = method
+            connection.connectTimeout = 20000
+            connection.readTimeout = 30000
+            connection.setRequestProperty("Authorization", "Bearer $idToken")
+            connection.setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            code to (stream?.bufferedReader()?.use { it.readText() }.orEmpty())
+        } catch (error: Exception) {
+            -1 to (error.message ?: "Network error")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun saveFirebaseRefreshToken(value: String) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateEncryptionKey())
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        val packed = ByteBuffer.allocate(4 + cipher.iv.size + encrypted.size)
+            .putInt(cipher.iv.size).put(cipher.iv).put(encrypted).array()
+        getPreferences(Context.MODE_PRIVATE).edit()
+            .putString("firebase_refresh_token_enc", Base64.encodeToString(packed, Base64.NO_WRAP))
+            .apply()
+    }
+
+    private fun readFirebaseRefreshToken(): String? {
+        return try {
+            val value = getPreferences(Context.MODE_PRIVATE).getString("firebase_refresh_token_enc", null) ?: return null
+            val packed = ByteBuffer.wrap(Base64.decode(value, Base64.NO_WRAP))
+            val ivSize = packed.int
+            require(ivSize in 12..16)
+            val iv = ByteArray(ivSize).also { packed.get(it) }
+            val encrypted = ByteArray(packed.remaining()).also { packed.get(it) }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateEncryptionKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(encrypted), Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
         }
     }
 
