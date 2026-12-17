@@ -306,66 +306,94 @@ class MainActivity : Activity() {
     }
 
     private fun showChat() {
-        setPage("Build", "Your AI-powered creation space. Chat, plan and generate.")
-        val info = card()
-        info.addView(text("Sandeep AI Gateway", 16f, Color.WHITE, true))
-        addSpace(7)
-        info.addView(text(if (readGatewayKey() == null) "Add your personal Gateway API key in Settings to enable AI chat. The key is encrypted on this device and is never built into the APK." else "Gateway connected. Requests go directly to your configured Sandeep AI Gateway endpoint using your personal API key.", 13f, muted))
-        content.addView(info)
-        addSpace(12)
-        val transcript = text("Your AI conversation will appear here.", 14f, muted)
-        transcript.setPadding(dp(14), dp(14), dp(14), dp(14))
-        transcript.background = rounded(panel)
-        content.addView(transcript)
-        addSpace(12)
+        setPage("AI Builder", "Describe your idea, generate a project, then preview and edit it.")
+        val connected = readGatewayKey() != null
+        val status = card()
+        status.orientation = LinearLayout.HORIZONTAL
+        status.gravity = Gravity.CENTER_VERTICAL
+        status.addView(text(if (connected) "●" else "●", 18f,
+            if (connected) Color.rgb(104, 220, 160) else Color.rgb(255, 190, 95), true))
+        val statusText = if (connected) "Sandeep AI Gateway connected" else "Connect Sandeep AI Gateway in Settings"
+        status.addView(text(statusText, 13f, Color.WHITE, true),
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(9) })
+        if (!connected) status.addView(button("Settings") { showSettings() })
+        content.addView(status)
+        addSpace(14)
+
+        content.addView(text("What are we building today?", 23f, Color.WHITE, true))
+        addSpace(5)
+        content.addView(text("Create a complete website project or ask AI to improve an existing one.", 13f, muted))
+        addSpace(14)
+
         val prompt = EditText(this).apply {
-            hint = "Describe the app or website you want to build…"
+            hint = "Build a modern food delivery app UI with restaurant cards, search and cart…"
             setHintTextColor(muted)
             setTextColor(Color.WHITE)
             textSize = 15f
-            minLines = 3
+            minLines = 4
+            maxLines = 7
             gravity = Gravity.TOP
             setPadding(dp(14), dp(14), dp(14), dp(14))
-            background = rounded(panel)
+            background = rounded(Color.rgb(18, 20, 29), 16)
         }
-        content.addView(prompt, LinearLayout.LayoutParams(-1, dp(116)))
+        content.addView(prompt, LinearLayout.LayoutParams(-1, dp(132)))
         addSpace(10)
-        lateinit var send: TextView
-        send = button("Send to Sandeep AI") {
-            val apiKey = readGatewayKey()
-            val message = prompt.text.toString().trim()
-            if (apiKey == null) {
-                Toast.makeText(this, "Add your Gateway API key in Settings first.", Toast.LENGTH_LONG).show()
-                showSettings()
-                return@button
+        content.addView(button("✦  Generate a new project") {
+            val brief = prompt.text.toString().trim()
+            if (brief.length < 10) {
+                prompt.error = "Describe what you want to build"
+            } else {
+                showAIGenerateDialog(brief)
             }
-            if (message.isBlank()) {
-                prompt.error = "Enter a message"
-                return@button
+        }, LinearLayout.LayoutParams(-1, -2))
+        addSpace(8)
+        content.addView(text("AI generation creates editable project files on this device. No separate web app is opened.", 11f, muted))
+        addSpace(18)
+
+        content.addView(text("STARTER IDEAS", 12f, muted, true))
+        addSpace(9)
+        val templates = listOf(
+            "🌐  Business website" to "Create a professional responsive business website with home, about, services, pricing and contact sections.",
+            "📱  App dashboard" to "Create a responsive app dashboard UI with sidebar navigation, overview cards, charts and settings.",
+            "🛍  Online store" to "Create a responsive online store UI with product search, categories, product cards and a working demo cart.",
+            "✦  Portfolio" to "Create a polished personal portfolio with hero, skills, projects, experience and contact sections."
+        )
+        templates.forEach { (label, brief) ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(13), dp(14), dp(13))
+                background = rounded(Color.rgb(25, 27, 37), 15)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { showAIGenerateDialog(brief) }
             }
-            send.isEnabled = false
-            send.alpha = 0.55f
-            val previous = transcript.text.toString()
-            transcript.text = (if (previous == "Your AI conversation will appear here.") "" else "$previous\n\n") + "You: $message\n\nSandeep AI: Thinking…"
-            transcript.setTextColor(Color.WHITE)
-            prompt.setText("")
-            Thread {
-                val result = gatewayChat(apiKey, message)
-                runOnUiThread {
-                    send.isEnabled = true
-                    send.alpha = 1f
-                    val answer = result.second
-                    val current = transcript.text.toString()
-                    transcript.text = current.substringBeforeLast("Sandeep AI: Thinking…") + "Sandeep AI: $answer"
-                    if (result.first !in 200..299) {
-                        Toast.makeText(this, "Gateway request failed (HTTP ${result.first}). Check your API key and Gateway status.", Toast.LENGTH_LONG).show()
-                    }
+            item.addView(text(label, 13f, Color.WHITE, true), LinearLayout.LayoutParams(0, -2, 1f))
+            item.addView(text("›", 22f, accent, true))
+            content.addView(item)
+            addSpace(8)
+        }
+
+        if (projects.isNotEmpty()) {
+            addSpace(10)
+            content.addView(text("CONTINUE A PROJECT", 12f, muted, true))
+            addSpace(8)
+            projects.takeLast(5).asReversed().forEach { project ->
+                val item = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(13), dp(11), dp(13), dp(11))
+                    background = rounded(panel, 14)
                 }
-            }.start()
+                item.addView(text("▣  $project", 13f, Color.WHITE, true),
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                item.addView(button("Open") { showWorkspace(project) })
+                content.addView(item)
+                addSpace(7)
+            }
         }
-        content.addView(send)
-        addSpace(10)
-        content.addView(button("Generate a website project with AI") { showAIGenerateDialog() })
+        addSpace(8)
+        content.addView(button("View all projects") { showProjects() })
     }
 
     private fun showAIProjectEditDialog(project: String) {
@@ -770,6 +798,23 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = rounded(panel)
         }
+        val workspaceTabs = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        workspaceTabs.addView(button("✦ Chat") { showChat() },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(5) })
+        workspaceTabs.addView(button("Preview") { showPreview(project) },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(5); marginEnd = dp(5) })
+        workspaceTabs.addView(button("Code") {
+            val firstCode = folder.walkTopDown().filter { it.isFile }
+                .sortedBy { it.relativeTo(folder).invariantSeparatorsPath }
+                .firstOrNull { it.extension.lowercase() in setOf("html", "css", "js") }
+            if (firstCode != null) openFile(project, firstCode)
+            else Toast.makeText(this, "Create an HTML, CSS or JavaScript file first.", Toast.LENGTH_SHORT).show()
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(5) })
+        content.addView(workspaceTabs)
+        addSpace(12)
         content.addView(filename)
         addSpace(8)
         content.addView(button("Create file") {
