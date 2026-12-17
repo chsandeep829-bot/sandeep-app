@@ -147,8 +147,26 @@ class MainActivity : Activity() {
     private fun showHome() {
         setPage("Build something great", "Your AI-powered workspace by Sandeep Developments.")
         val hero = card()
-        hero.addView(text("SANDEEP APP BUILDER", 12f, accent, true))
-        addSpace(8)
+        val brand = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.ic_launcher_foreground)
+            background = rounded(Color.rgb(36, 32, 51), 14)
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            contentDescription = "Sandeep App Builder logo"
+        }
+        brand.addView(logo, LinearLayout.LayoutParams(dp(48), dp(48)))
+        val brandText = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+            addView(text("SANDEEP", 13f, Color.WHITE, true))
+            addView(text("APP BUILDER", 11f, accent, true))
+        }
+        brand.addView(brandText)
+        hero.addView(brand)
+        addSpace(14)
         hero.addView(text("Turn ideas into apps and websites.", 22f, Color.WHITE, true))
         addSpace(8)
         hero.addView(text("Describe your idea, organize your files, and manage your projects from one native Android workspace.", 14f, muted))
