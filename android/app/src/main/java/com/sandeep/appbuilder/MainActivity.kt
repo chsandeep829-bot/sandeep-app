@@ -320,6 +320,8 @@ class MainActivity : Activity() {
                 val returned = org.json.JSONObject(raw).getJSONArray("files")
                 require(returned.length() in 1..30) { "AI returned an invalid number of file changes." }
                 var total = 0L
+                val updates = mutableListOf<Pair<File, String>>()
+                val seenPaths = mutableSetOf<String>()
                 for (i in 0 until returned.length()) {
                     val item = returned.getJSONObject(i)
                     val relative = item.getString("path").replace('\\', '/')
@@ -328,12 +330,17 @@ class MainActivity : Activity() {
                     require(relative.isNotBlank() && !relative.startsWith("/") &&
                         parts.none { it.isBlank() || it == "." || it == ".." || it.startsWith(".") } &&
                         target.path.startsWith(root.canonicalPath + File.separator)) { "AI returned an unsafe file path." }
+                    require(seenPaths.add(relative)) { "AI returned the same file path more than once." }
                     require(relative.substringAfterLast(".", "").lowercase() in allowed) { "AI returned an unsupported file type." }
                     val body = item.getString("content")
                     val bytes = body.toByteArray(Charsets.UTF_8).size
                     require(bytes <= 120 * 1024) { "An AI-generated file exceeded 120 KB." }
                     total += bytes
                     require(total <= 2L * 1024L * 1024L) { "AI changes exceeded 2 MB total." }
+                    updates.add(target to body)
+                }
+                // Validate the complete AI response before touching any existing project file.
+                updates.forEach { (target, body) ->
                     target.parentFile?.mkdirs()
                     target.writeText(body)
                     changed++
