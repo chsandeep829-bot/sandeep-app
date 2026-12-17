@@ -978,6 +978,11 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
         c.addView(text("Version 1.1.0 • Native Android interface", 13f, muted))
         addSpace(16)
         c.addView(text(if (readGatewayKey() == null) "AI service: Not connected" else "AI service: Gateway key saved securely", 14f, if (readGatewayKey() == null) Color.rgb(255, 190, 100) else Color.rgb(110, 210, 150), true))
+        val gatewayEmail = getPreferences(Context.MODE_PRIVATE).getString("gateway_account_email", null)
+        if (!gatewayEmail.isNullOrBlank()) {
+            addSpace(5)
+            c.addView(text("Gateway account: $gatewayEmail", 12f, muted))
+        }
         addSpace(8)
         c.addView(button("Sign in / create Sandeep AI Gateway account") { showFirebaseGatewaySignInDialog() })
         addSpace(8)
@@ -985,9 +990,7 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
         addSpace(8)
         if (readGatewayKey() != null) {
             c.addView(button("Disconnect Sandeep AI Gateway") {
-                getPreferences(Context.MODE_PRIVATE).edit().remove("gateway_api_key_enc").apply()
-                showSettings()
-                Toast.makeText(this, "Gateway key removed from this device.", Toast.LENGTH_SHORT).show()
+                disconnectGatewayAccount()
             })
             addSpace(8)
         }
@@ -1323,7 +1326,59 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
     // Firebase Web API key is a public client identifier, not a server secret.
     // Firebase ID tokens are verified by the Gateway before API keys are issued.
     private val firebaseWebApiKey = "AIzaSyDsAwUplm90XLCh-n60XXF1Dz37w8akcYU"
-    private val firebaseProjectId = "studio-3607214974-ad41a"
+
+    private fun disconnectGatewayAccount() {
+        val prefs = getPreferences(Context.MODE_PRIVATE)
+        val refreshToken = readFirebaseRefreshToken()
+        val keyId = prefs.getString("gateway_key_id", null)
+        val progress = ProgressBar(this)
+        content.addView(progress)
+        Thread {
+            var revoked = false
+            try {
+                if (!refreshToken.isNullOrBlank() && !keyId.isNullOrBlank()) {
+                    val idToken = refreshFirebaseIdToken(refreshToken)
+                    if (!idToken.isNullOrBlank()) {
+                        val result = gatewayAccountRequest(idToken, "DELETE", "/api/keys/$keyId")
+                        revoked = result.first in 200..299
+                    }
+                }
+            } catch (_: Exception) { }
+            prefs.edit()
+                .remove("gateway_api_key_enc")
+                .remove("firebase_refresh_token_enc")
+                .remove("gateway_key_id")
+                .remove("gateway_account_email")
+                .remove("gateway_firebase_uid")
+                .apply()
+            runOnUiThread {
+                progress.visibility = View.GONE
+                showSettings()
+                Toast.makeText(this, if (revoked) "Gateway API key revoked and account disconnected." else "Local Gateway credentials removed. If the API key was not revoked, revoke it from your Gateway dashboard.", Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
+    private fun refreshFirebaseIdToken(refreshToken: String): String? {
+        val connection = URL("https://securetoken.googleapis.com/v1/token?key=$firebaseWebApiKey")
+            .openConnection() as HttpURLConnection
+        return try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 15000
+            connection.readTimeout = 20000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            val body = "grant_type=refresh_token&refresh_token=" +
+                java.net.URLEncoder.encode(refreshToken, "UTF-8")
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            if (connection.responseCode in 200..299) {
+                val response = connection.inputStream.bufferedReader().use { it.readText() }
+                org.json.JSONObject(response).optString("id_token").takeIf { it.isNotBlank() }
+            } else null
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     private fun showFirebaseGatewaySignInDialog() {
         val email = EditText(this).apply {
@@ -1397,18 +1452,19 @@ footer { border-top: 1px solid #ffffff20; padding: 24px; text-align: center; col
                 val authData = org.json.JSONObject(authResponse.second)
                 val idToken = authData.getString("idToken")
                 val refreshToken = authData.getString("refreshToken")
-                val existingKey = readGatewayKey()
-                if (existingKey == null) {
-                    val keyPayload = org.json.JSONObject().put("name", "Sandeep App Builder Android")
-                    val keyResponse = gatewayAccountRequest(idToken, "POST", "/api/keys", keyPayload.toString())
-                    if (keyResponse.first !in 200..299) {
-                        throw IllegalStateException("Signed in, but Gateway key creation failed (HTTP ${keyResponse.first}).")
-                    }
-                    val keyData = org.json.JSONObject(keyResponse.second)
-                    saveGatewayKey(keyData.getString("api_key"))
-                    getPreferences(Context.MODE_PRIVATE).edit()
-                        .putString("gateway_key_id", keyData.optString("id"))
-                        .apply()
+                val oldKeyId = getPreferences(Context.MODE_PRIVATE).getString("gateway_key_id", null)
+                val keyPayload = org.json.JSONObject().put("name", "Sandeep App Builder Android")
+                val keyResponse = gatewayAccountRequest(idToken, "POST", "/api/keys", keyPayload.toString())
+                if (keyResponse.first !in 200..299) {
+                    throw IllegalStateException("Signed in, but Gateway key creation failed (HTTP ${keyResponse.first}).")
+                }
+                val keyData = org.json.JSONObject(keyResponse.second)
+                saveGatewayKey(keyData.getString("api_key"))
+                getPreferences(Context.MODE_PRIVATE).edit()
+                    .putString("gateway_key_id", keyData.optString("id"))
+                    .apply()
+                if (!oldKeyId.isNullOrBlank()) {
+                    gatewayAccountRequest(idToken, "DELETE", "/api/keys/$oldKeyId")
                 }
                 saveFirebaseRefreshToken(refreshToken)
                 getPreferences(Context.MODE_PRIVATE).edit()
